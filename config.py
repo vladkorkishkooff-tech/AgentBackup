@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 # Environment configurations
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-DEFAULT_BACKUP_DIR = os.getenv("DEFAULT_BACKUP_DIR", str(BASE_DIR / "backup"))
+DEFAULT_BACKUP_DIR = os.getenv("DEFAULT_BACKUP_DIR", "backup")
 BACKUP_DISK_USED_THRESHOLD = int(os.getenv("BACKUP_DISK_USED_THRESHOLD", "90"))
 AGENT_MODE = os.getenv("AGENT_MODE", "POLL").upper()
 AGENT_POLL_INTERVAL_SECONDS = int(os.getenv("AGENT_POLL_INTERVAL_SECONDS", "120"))
