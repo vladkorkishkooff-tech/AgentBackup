@@ -319,16 +319,39 @@ def edit_host():
         return
     
     data = dict(target)
-    fields = [
-        ("name", "Имя"), ("description", "Описание"), ("backend_copy", "Бекенд копирования"),
-        ("backend_connect", "Бекенд подключения"), ("host", "Хост"), ("user", "Юзер"),
-        ("port", "Порт"), ("ssh_key_id", "SSH-ключ (ID)"), ("active", "Активно (1/0)"),
-        ("ssh_opts", "SSH опции"), ("rsync_opts", "rsync опции"), ("sftp_opts", "SFTP опции"),
-        ("scp_opts", "SCP опции"), ("cp_opts", "cp опции"), ("robocopy_opts", "robocopy опции")
-    ]
-    
     while True:
         clear_screen()
+        
+        b_conn = data.get("backend_connect", "")
+        b_copy = data.get("backend_copy", "")
+        
+        fields = [
+            ("name", "Имя"), ("description", "Описание"), ("backend_copy", "Бекенд копирования"),
+            ("backend_connect", "Бекенд подключения")
+        ]
+        
+        if not b_conn.startswith("local-"):
+            fields.extend([
+                ("host", "Хост"), ("user", "Юзер"), ("port", "Порт"), ("ssh_key_id", "SSH-ключ (ID)")
+            ])
+            
+        fields.append(("active", "Активно (1/0)"))
+        
+        if b_conn.startswith("ssh-linux-"):
+            fields.append(("ssh_opts", "SSH опции"))
+            
+        if b_conn in ("local-linux-rsync", "ssh-linux-rsync"):
+            fields.append(("rsync_opts", "rsync опции"))
+        elif b_conn == "ssh-linux-sftp":
+            fields.append(("sftp_opts", "SFTP опции"))
+        elif b_conn == "ssh-linux-scp":
+            fields.append(("scp_opts", "SCP опции"))
+        elif b_conn == "local-linux-cp":
+            fields.append(("cp_opts", "cp опции"))
+            
+        if b_copy == "robocopy-tar":
+            fields.append(("robocopy_opts", "robocopy опции"))
+
         print(f"=== Редактирование: {data['name']} ===")
         for i, (key, label) in enumerate(fields, 1):
             val = data.get(key)
@@ -369,6 +392,28 @@ def edit_host():
                     data[key] = int(new_val) if new_val.isdigit() else None
                 else:
                     data[key] = new_val
+                    
+                # Clear irrelevant fields if backend changes
+                if key in ("backend_connect", "backend_copy"):
+                    b_conn = data.get("backend_connect", "")
+                    b_copy = data.get("backend_copy", "")
+                    if b_conn.startswith("local-"):
+                        data["host"] = None
+                        data["user"] = None
+                        data["port"] = None
+                        data["ssh_key_id"] = None
+                    if not b_conn.startswith("ssh-linux-"):
+                        data["ssh_opts"] = ""
+                    if b_conn not in ("local-linux-rsync", "ssh-linux-rsync"):
+                        data["rsync_opts"] = ""
+                    if b_conn != "ssh-linux-sftp":
+                        data["sftp_opts"] = ""
+                    if b_conn != "ssh-linux-scp":
+                        data["scp_opts"] = ""
+                    if b_conn != "local-linux-cp":
+                        data["cp_opts"] = ""
+                    if b_copy != "robocopy-tar":
+                        data["robocopy_opts"] = ""
 
 # --- Раздел: Конфигурации задач ---
 def tasks_menu():
