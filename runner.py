@@ -125,12 +125,8 @@ class LocalLinuxConnector(Connector):
 class SshLinuxConnector(Connector):
     def _ssh_base_opts(self, is_scp=False) -> str:
         key_part = ""
-        if self.target.get("ssh_key_id"):
-            key = db.fetch_one("SELECT path FROM ssh_key WHERE id = ?", (self.target["ssh_key_id"],))
-            if key:
-                safe_path = f"/root/.ssh/key_{self.target['ssh_key_id']}"
-                path = safe_path if os.path.exists(safe_path) else key["path"]
-                key_part = f"-i {shlex.quote(path)}"
+        if self.target.get("ssh_key_path"):
+            key_part = f"-i {shlex.quote(self.target['ssh_key_path'])}"
         
         port_opt = "-P" if is_scp else "-p"
         return f"{port_opt} {self.target['port']} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {key_part}"
@@ -323,6 +319,7 @@ def do_tar_backup(task: dict, conn: Connector, ts: str) -> str:
     return tar_path
 
 def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
+    is_windows = conn.target["backend_connect"] == "local-windows"
     tmp_dir = conn.get_tmp_dir()
     safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
     
@@ -366,10 +363,14 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey
     tmp_dir = conn.get_tmp_dir()
     is_windows = conn.target["backend_connect"] == "local-windows"
     
-    remote_gpg_path = remote_tar_path + ".gpg"
-    remote_pubkey_tmp = os.path.join(tmp_dir, f"pubkey_{ts}.asc")
+    if task["encrypt"]:
+        if not gpg_pubkey_path or not os.path.exists(gpg_pubkey_path):
+            raise ValueError(f"Шифрование включено, но GPG-ключ не найден или не указан: {gpg_pubkey_path}")
+        
+        remote_pubkey_tmp = os.path.join(tmp_dir, f"pubkey_{ts}.asc")
+        conn.copy_to_target(gpg_pubkey_path, remote_pubkey_tmp)
     
-    conn.copy_to_target(gpg_pubkey_path, remote_pubkey_tmp)
+    remote_gpg_path = remote_tar_path + ".gpg"
     
     logger.info(messages.MSG_RUNNING_GPG)
     if is_windows:
@@ -467,17 +468,13 @@ def run_backup_job(task: dict, target: dict, pre_script: dict, post_script: dict
         raise ValueError(f"Unknown backend_copy: {target['backend_copy']}")
         
     # 3. Encrypt
-    cleanup_tar = False
-    if task["encrypt"] and gpg_pubkey_path and os.path.exists(gpg_pubkey_path):
-        new_path = do_gpg_encrypt(task, conn, final_remote_path, gpg_pubkey_path, ts)
-        cleanup_tar = True
+    if task["encrypt"]:
         tar_to_del = final_remote_path
-        final_remote_path = new_path
-        if cleanup_tar:
-            if is_windows:
-                conn.run_cmd(f'del /Q "{tar_to_del}"', check=False)
-            else:
-                conn.run_cmd(f"rm -f {shlex.quote(tar_to_del)}", check=False)
+        final_remote_path = do_gpg_encrypt(task, conn, final_remote_path, gpg_pubkey_path, ts)
+        if is_windows:
+            conn.run_cmd(f'del /Q "{tar_to_del}"', check=False)
+        else:
+            conn.run_cmd(f"rm -f {shlex.quote(tar_to_del)}", check=False)
         
     # 4. Split
     if task.get("split"):

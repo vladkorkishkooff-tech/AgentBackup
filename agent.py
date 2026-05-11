@@ -122,8 +122,6 @@ def agent_loop():
             
         # Step 3: Check disk space
         if check_disk_space():
-            # Step 0: Prepare SSH keys (fix permissions in Docker)
-            services.prepare_ssh_keys()
             
             # Step 4: Create missing cron jobs
             services.schedule_cron_jobs()

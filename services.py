@@ -7,22 +7,6 @@ from db import fetch_all, fetch_one, execute
 from config import TZ
 import messages
 
-def prepare_ssh_keys():
-    """Copy SSH keys to /root/.ssh and set permissions (Docker/Linux only)"""
-    if os.name == 'nt':
-        return
-        
-    ssh_dir = Path("/root/.ssh")
-    ssh_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(str(ssh_dir), 0o700)
-    
-    keys = fetch_all("SELECT id, path FROM ssh_key")
-    for k in keys:
-        src = Path(k['path'])
-        if src.exists():
-            dst = ssh_dir / f"key_{k['id']}"
-            shutil.copy2(src, dst)
-
 def get_local_tz():
     try:
         return zoneinfo.ZoneInfo(TZ)
