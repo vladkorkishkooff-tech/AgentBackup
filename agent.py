@@ -61,18 +61,18 @@ def process_job(job):
             target["ssh_key_path"] = ""
             
         # Get scripts
-        pre_script_content = ""
-        post_script_content = ""
+        pre_script = None
+        post_script = None
         if task["pre_script_id"]:
-            s = db.fetch_one("SELECT path FROM script WHERE id = ?", (task["pre_script_id"],))
+            s = db.fetch_one("SELECT path, name FROM script WHERE id = ?", (task["pre_script_id"],))
             if s and os.path.exists(s["path"]):
                 with open(s["path"], "r", encoding="utf-8") as f:
-                    pre_script_content = f.read()
+                    pre_script = {"name": s["name"], "content": f.read()}
         if task["post_script_id"]:
-            s = db.fetch_one("SELECT path FROM script WHERE id = ?", (task["post_script_id"],))
+            s = db.fetch_one("SELECT path, name FROM script WHERE id = ?", (task["post_script_id"],))
             if s and os.path.exists(s["path"]):
                 with open(s["path"], "r", encoding="utf-8") as f:
-                    post_script_content = f.read()
+                    post_script = {"name": s["name"], "content": f.read()}
             
         gpg_pubkey_path = "/data/gpg/gpg.asc" # defined in docker environment
         if not os.path.exists(gpg_pubkey_path):
@@ -83,8 +83,8 @@ def process_job(job):
         local_file = runner.run_backup_job(
             task=task,
             target=target,
-            pre_script_content=pre_script_content,
-            post_script_content=post_script_content,
+            pre_script=pre_script,
+            post_script=post_script,
             gpg_pubkey_path=gpg_pubkey_path,
             backup_dir=DEFAULT_BACKUP_DIR
         )

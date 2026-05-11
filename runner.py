@@ -31,13 +31,13 @@ class Connector:
     def get_tmp_dir(self) -> str: 
         return "/var/tmp"
     
-    def execute_script(self, script_content: str, is_windows: bool):
-        ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    def execute_script(self, script_content: str, script_name: str, is_windows: bool, ts: str):
+        safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in script_name)
         if is_windows:
-            remote_script_path = f"{self.get_tmp_dir()}\\custom_script_{ts}.bat"
+            remote_script_path = f"{self.get_tmp_dir()}\\{ts}_{safe_name}.bat"
             local_tmp = f"/tmp/local_custom_script_{ts}.bat"
         else:
-            remote_script_path = f"{self.get_tmp_dir()}/custom_script_{ts}.sh"
+            remote_script_path = f"{self.get_tmp_dir()}/{ts}_{safe_name}.sh"
             local_tmp = f"/tmp/local_custom_script_{ts}.sh"
 
         os.makedirs("/tmp", exist_ok=True)
@@ -294,7 +294,7 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
         raise ValueError("Include paths empty")
         
     # Robocopy logic according to TZ
-    src_dir = os.path.abspath(includes[0])
+    src_dir = includes[0].strip()
     out_dir = os.path.join(tmp_dir, f"{ts}_{safe_name}")
     tar_path = f"{out_dir}.tar.gz"
     
@@ -320,8 +320,7 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
 # Encryption and Splitting
 # ==========================================
 
-def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey_path: str) -> str:
-    ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey_path: str, ts: str) -> str:
     tmp_dir = conn.get_tmp_dir()
     is_windows = conn.target["backend_connect"] == "local-windows"
     
@@ -405,17 +404,17 @@ ls {shlex.quote(parts_prefix)}*
 # Main Flow
 # ==========================================
 
-def run_backup_job(task: dict, target: dict, pre_script_content: str, post_script_content: str, gpg_pubkey_path: str, backup_dir: str):
+def run_backup_job(task: dict, target: dict, pre_script: dict, post_script: dict, gpg_pubkey_path: str, backup_dir: str):
     task = dict(task)
     target = dict(target)
-    ts = datetime.datetime.now().strftime("%y%m%d_%H%M%S")
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     conn = get_connector(target)
     is_windows = target["backend_connect"] == "local-windows"
     
     # 1. Pre-script
-    if pre_script_content:
+    if pre_script:
         logger.info(messages.MSG_RUNNING_PRE_SCRIPT)
-        conn.execute_script(pre_script_content, is_windows)
+        conn.execute_script(pre_script["content"], pre_script["name"], is_windows, ts)
 
     # 2. Archive
     if target["backend_copy"] == "tar":
@@ -428,7 +427,7 @@ def run_backup_job(task: dict, target: dict, pre_script_content: str, post_scrip
     # 3. Encrypt
     cleanup_tar = False
     if task["encrypt"] and gpg_pubkey_path and os.path.exists(gpg_pubkey_path):
-        new_path = do_gpg_encrypt(task, conn, final_remote_path, gpg_pubkey_path)
+        new_path = do_gpg_encrypt(task, conn, final_remote_path, gpg_pubkey_path, ts)
         cleanup_tar = True
         tar_to_del = final_remote_path
         final_remote_path = new_path
@@ -469,8 +468,8 @@ def run_backup_job(task: dict, target: dict, pre_script_content: str, post_scrip
             raise
     
     # 6. Post-script
-    if post_script_content:
+    if post_script:
         logger.info(messages.MSG_RUNNING_POST_SCRIPT)
-        conn.execute_script(post_script_content, is_windows)
+        conn.execute_script(post_script["content"], post_script["name"], is_windows, ts)
 
     return local_files[0] if len(local_files) == 1 else local_files

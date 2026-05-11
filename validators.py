@@ -44,10 +44,17 @@ def validate_task(data: dict):
     import db
     target = db.fetch_one("SELECT backend_copy FROM target WHERE id = ?", (data.get("target_id"),))
     if target and target["backend_copy"] == "robocopy-tar":
-        if ";" in (data.get("include") or ""):
+        inc = data.get("include") or ""
+        exc = data.get("exclude") or ""
+        if ";" in inc:
             errors.append("Для robocopy-tar в include допускается только один путь.")
-        if ";" in (data.get("exclude") or ""):
+        elif " " in inc or not re.match(r'^[a-zA-Z0-9_\\\-.:]+$', inc):
+            errors.append("Для robocopy-tar путь в include не должен содержать пробелов и спецсимволов.")
+            
+        if ";" in exc:
             errors.append("Для robocopy-tar в exclude допускается только один путь.")
+        elif exc and (" " in exc or not re.match(r'^[a-zA-Z0-9_\\\-.:]+$', exc)):
+            errors.append("Для robocopy-tar путь в exclude не должен содержать пробелов и спецсимволов.")
 
     return errors
 
