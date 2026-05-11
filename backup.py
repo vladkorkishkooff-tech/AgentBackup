@@ -346,7 +346,7 @@ def tasks_menu():
         clear_screen()
         print("=== Конфигурации задач ===")
         tasks = services.list_tasks()
-        headers = ["id", "Имя", "Описание", "Объект", "Активно", "Пре-скрипт", "Пост-скрипт", "cron", "include", "exclude", "Инкремент", "Инкремент кол-во", "Шифровать", "GPG-ключ", "Директория", "Разделять", "Размер (МБ)"]
+        headers = ["id", "Имя", "Описание", "Объект", "Активно", "Пре-скрипт ID", "Пре-скрипт Имя", "Пост-скрипт ID", "Пост-скрипт Имя", "cron", "include", "exclude", "Инкремент", "Инкремент кол-во", "Шифровать", "GPG-ключ", "Директория", "Разделять", "Размер (МБ)"]
         rows = []
         for t in tasks:
             tgt = services.get_target(t["target_id"])
@@ -364,7 +364,7 @@ def tasks_menu():
                 
             rows.append([
                 t["id"], t["name"], t["description"], tgt_name, "Да" if t["active"] else "Нет",
-                pre_name, post_name, t["cron"] or "", t["include"], t["exclude"],
+                t["pre_script_id"] or "", pre_name, t["post_script_id"] or "", post_name, t["cron"] or "", t["include"], t["exclude"],
                 "Да" if t["incremental"] else "Нет", t["inc_count"],
                 "Да" if t["encrypt"] else "Нет", t["gpg_key"], t["backup_dir"],
                 "Да" if t["split"] else "Нет", t["split_size_mb10"] or ""
