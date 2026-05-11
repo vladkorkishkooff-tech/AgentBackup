@@ -1,0 +1,10 @@
+*.qcow2
+*.vdi
+*.iso
+db/db.db
+logs/
+backup/
+__pycache__/
+.env
+.git
+ssh-keys/test_key

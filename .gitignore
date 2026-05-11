@@ -1,0 +1,11 @@
+db/
+logs/
+keys/
+ssh-keys/
+backup/
+scripts/
+__pycache__/
+.pytest_cache/
+*.qcow2
+*.zip
+.env
