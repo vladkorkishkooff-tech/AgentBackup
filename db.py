@@ -1,5 +1,6 @@
 import sqlite3
 import threading
+import logging
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -102,20 +103,37 @@ def init_db():
 def fetch_all(query: str, params: tuple = ()):
     conn = get_connection()
     cursor = conn.cursor()
+    logger = logging.getLogger("agent")
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL FETCH_ALL] {query} | PARAMS: {params}")
     cursor.execute(query, params)
-    return cursor.fetchall()
+    res = cursor.fetchall()
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL FETCH_ALL] Returned {len(res)} rows")
+    return res
 
 def fetch_one(query: str, params: tuple = ()):
     conn = get_connection()
     cursor = conn.cursor()
+    logger = logging.getLogger("agent")
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL FETCH_ONE] {query} | PARAMS: {params}")
     cursor.execute(query, params)
-    return cursor.fetchone()
+    res = cursor.fetchone()
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL FETCH_ONE] Returned {'1 row' if res else 'None'}")
+    return res
 
 def execute(query: str, params: tuple = ()) -> int:
     conn = get_connection()
     cursor = conn.cursor()
+    logger = logging.getLogger("agent")
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL EXECUTE] {query} | PARAMS: {params}")
     cursor.execute(query, params)
     conn.commit()
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL EXECUTE] Last row ID: {cursor.lastrowid}")
     return cursor.lastrowid
 
 # Initialize DB on import

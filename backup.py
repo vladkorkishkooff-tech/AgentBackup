@@ -93,8 +93,15 @@ def keys_menu():
             name = input("Имя ключа (уникальное): ").strip()
             desc = input("Описание: ").strip()
             path = input("Путь к ключу: ").strip()
+            data_val = {"name": name, "path": path}
+            errors = validators.validate_ssh_key(data_val)
             if not os.path.exists(path):
-                print("Предупреждение: Файл ключа не найден по указанному пути, но запись будет создана.")
+                errors.append(f"Файл ключа не найден по указанному пути: {path}")
+            if errors:
+                for e in errors: print(f"Ошибка: {e}")
+                wait_enter()
+                continue
+            
             print("\nВНИМАНИЕ: Убедитесь, что файл приватного ключа имеет права 0600 (только чтение для владельца). Иначе подключение по SSH может завершиться ошибкой 'Permissions are too open'.")
             try:
                 services.create_ssh_key(name, desc, path)
@@ -136,8 +143,15 @@ def scripts_menu():
             name = input("Имя скрипта (уникальное): ").strip()
             desc = input("Описание: ").strip()
             path = input("Путь к скрипту: ").strip()
+            data_val = {"name": name, "path": path}
+            errors = validators.validate_script(data_val)
             if not os.path.exists(path):
-                print("Предупреждение: Скрипт не найден по указанному пути, но запись будет создана.")
+                errors.append(f"Скрипт не найден по указанному пути: {path}")
+            if errors:
+                for e in errors: print(f"Ошибка: {e}")
+                wait_enter()
+                continue
+                
             try:
                 services.create_script(name, desc, path)
                 print("Скрипт добавлен.")
@@ -160,7 +174,7 @@ def hosts_menu():
         clear_screen()
         print("=== Хосты ===")
         targets = services.list_targets()
-        headers = ["id", "Имя", "Описание", "Хост", "Юзер", "Порт", "SSH-ключ", "Активно", "Бекенд_коп", "Бекенд_подкл", "Конфигураций"]
+        headers = ["id", "Имя", "Описание", "Хост", "Юзер", "Порт", "SSH-ключ", "Активно", "Бекенд_коп", "Бекенд_подкл", "SSH опции", "rsync опции", "SFTP опции", "SCP опции", "cp опции", "robocopy опции", "Конфигураций"]
         rows = []
         for t in targets:
             key_name = ""
@@ -169,7 +183,8 @@ def hosts_menu():
                 if k:
                     key_name = k["name"]
             rows.append([t["id"], t["name"], t["description"], t["host"], t["user"], t["port"], key_name, 
-                         "Да" if t["active"] else "Нет", t["backend_copy"], t["backend_connect"], t["config_count"]])
+                         "Да" if t["active"] else "Нет", t["backend_copy"], t["backend_connect"], 
+                         t["ssh_opts"], t["rsync_opts"], t["sftp_opts"], t["scp_opts"], t["cp_opts"], t["robocopy_opts"], t["config_count"]])
         print_table(headers, rows)
         
         print("\nОпции:")
@@ -244,6 +259,12 @@ def add_host():
     print("\nПодтверждение данных:")
     for k, v in data.items():
         print(f"{k}: {v}")
+        
+    errors = validators.validate_target(data)
+    if errors:
+        for e in errors: print(f"Ошибка валидации: {e}")
+        wait_enter()
+        return
     
     confirm = input("Сохранить? [Y/n]: ").strip().lower()
     if confirm not in ('n', 'no', 'нет'):
@@ -294,6 +315,12 @@ def edit_host():
         
         choice = input("\nВыберите поле для редактирования: ").strip().upper()
         if choice == "S":
+            errors = validators.validate_target(data)
+            if errors:
+                for e in errors: print(f"Ошибка валидации: {e}")
+                wait_enter()
+                continue
+                
             try:
                 services.update_target(h_id, data)
                 print("Изменения сохранены.")
@@ -319,16 +346,28 @@ def tasks_menu():
         clear_screen()
         print("=== Конфигурации задач ===")
         tasks = services.list_tasks()
-        headers = ["id", "Имя", "Объект", "Активно", "cron", "Инкремент", "Шифровать", "Разделять", "Размер (МБ)"]
+        headers = ["id", "Имя", "Описание", "Объект", "Активно", "Пре-скрипт", "Пост-скрипт", "cron", "include", "exclude", "Инкремент", "Инкремент кол-во", "Шифровать", "GPG-ключ", "Директория", "Разделять", "Размер (МБ)"]
         rows = []
         for t in tasks:
             tgt = services.get_target(t["target_id"])
             tgt_name = tgt["name"] if tgt else t["target_id"]
+            
+            pre_name = ""
+            if t["pre_script_id"]:
+                scr = services.get_script(t["pre_script_id"])
+                pre_name = scr["name"] if scr else ""
+                
+            post_name = ""
+            if t["post_script_id"]:
+                scr = services.get_script(t["post_script_id"])
+                post_name = scr["name"] if scr else ""
+                
             rows.append([
-                t["id"], t["name"], tgt_name, "Да" if t["active"] else "Нет",
-                t["cron"] or "", "Да" if t["incremental"] else "Нет",
-                "Да" if t["encrypt"] else "Нет", "Да" if t["split"] else "Нет",
-                t["split_size_mb10"] or ""
+                t["id"], t["name"], t["description"], tgt_name, "Да" if t["active"] else "Нет",
+                pre_name, post_name, t["cron"] or "", t["include"], t["exclude"],
+                "Да" if t["incremental"] else "Нет", t["inc_count"],
+                "Да" if t["encrypt"] else "Нет", t["gpg_key"], t["backup_dir"],
+                "Да" if t["split"] else "Нет", t["split_size_mb10"] or ""
             ])
         print_table(headers, rows)
         
@@ -429,6 +468,12 @@ def add_task():
     print("\nПодтверждение данных:")
     for k, v in data.items():
         print(f"{k}: {v}")
+        
+    errors = validators.validate_task(data)
+    if errors:
+        for e in errors: print(f"Ошибка валидации: {e}")
+        wait_enter()
+        return
     
     confirm = input("Сохранить? [Y/n]: ").strip().lower()
     if confirm not in ('n', 'no', 'нет'):
@@ -475,7 +520,7 @@ def edit_task():
                 obj = services.get_target(val)
                 disp = f"{val} ({obj['name'] if obj else '?'})"
             elif key in ("pre_script_id", "post_script_id") and val:
-                scr = db.fetch_one("SELECT name FROM script WHERE id = ?", (val,))
+                scr = services.get_script(val)
                 disp = f"{val} ({scr['name'] if scr else '?'})"
             
             print(f"{i}. {label}: {disp}")
@@ -485,6 +530,12 @@ def edit_task():
         
         choice = input("\nВыберите поле для редактирования: ").strip().upper()
         if choice == "S":
+            errors = validators.validate_task(data)
+            if errors:
+                for e in errors: print(f"Ошибка валидации: {e}")
+                wait_enter()
+                continue
+                
             try:
                 services.update_task(t_id, data)
                 print("Изменения сохранены (поле upd установлено в 1).")

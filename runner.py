@@ -67,14 +67,19 @@ class LocalWindowsConnector(Connector):
     def run_cmd(self, cmd: str, check=True) -> subprocess.CompletedProcess:
         logger.info(f"[WinLocal] RUN: {cmd}")
         # Use shell=True for internal cmd commands
-        return subprocess.run(f"cmd.exe /c {cmd}", check=check, text=True, capture_output=True, shell=True)
+        proc = subprocess.Popen(f"cmd.exe /c {cmd}", text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
+        logger.info(f"[WinLocal] Process started with PID: {proc.pid}")
+        stdout, stderr = proc.communicate()
+        if check and proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
         
     def copy_to_target(self, local_path: str, remote_path: str):
         d, f = os.path.split(os.path.abspath(local_path))
         rd, rf = os.path.split(os.path.abspath(remote_path))
         cmd = f'robocopy "{d}" "{rd}" "{f}" /R:3 /W:2'
         logger.info(f"[WinLocal] CP TO: {cmd}")
-        res = subprocess.run(f"cmd.exe /c {cmd}", text=True, capture_output=True, shell=True)
+        res = self.run_cmd(cmd, check=False)
         if res.returncode > 7: # Robocopy success codes are 0-7
             raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
 
@@ -83,14 +88,19 @@ class LocalWindowsConnector(Connector):
         d, f = os.path.split(os.path.abspath(local_path))
         cmd = f'robocopy "{rd}" "{d}" "{rf}" /R:3 /W:2'
         logger.info(f"[WinLocal] CP FROM: {cmd}")
-        res = subprocess.run(f"cmd.exe /c {cmd}", text=True, capture_output=True, shell=True)
+        res = self.run_cmd(cmd, check=False)
         if res.returncode > 7:
             raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
 
 class LocalLinuxConnector(Connector):
     def run_cmd(self, cmd: str, check=True) -> subprocess.CompletedProcess:
         logger.info(f"[LinLocal] RUN: {cmd}")
-        return subprocess.run(["bash", "-lc", cmd], check=check, text=True, capture_output=True)
+        proc = subprocess.Popen(["bash", "-lc", cmd], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        logger.info(f"[LinLocal] Process started with PID: {proc.pid}")
+        stdout, stderr = proc.communicate()
+        if check and proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
     def copy_to_target(self, local_path: str, remote_path: str):
         bconn = self.target["backend_connect"]
@@ -139,7 +149,12 @@ class SshLinuxConnector(Connector):
             full_cmd = f"ssh {opts} {target_str} {shlex.quote(inner_cmd)}"
             
         logger.info(f"[SSH] RUN: {full_cmd}")
-        return subprocess.run(full_cmd, shell=True, check=check, text=True, capture_output=True)
+        proc = subprocess.Popen(full_cmd, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        logger.info(f"[SSH] Process started with PID: {proc.pid}")
+        stdout, stderr = proc.communicate()
+        if check and proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, full_cmd, stdout, stderr)
+        return subprocess.CompletedProcess(full_cmd, proc.returncode, stdout, stderr)
 
     def copy_to_target(self, local_path: str, remote_path: str):
         bconn = self.target["backend_connect"]
@@ -152,8 +167,12 @@ class SshLinuxConnector(Connector):
                 full = f'scp -O {opts} {scp_opts} "{local_path}" {target_str}:"{remote_path}"'
             else:
                 full = f"scp -O {opts} {scp_opts} {shlex.quote(local_path)} {target_str}:{shlex.quote(remote_path)}"
-            logger.info(f"[SSH] CMD: {full}")
-            subprocess.run(full, shell=True, check=True)
+            logger.info(f"[SSH-CP] CMD: {full}")
+            proc = subprocess.Popen(full, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            logger.info(f"[SSH-CP] Process started with PID: {proc.pid}")
+            stdout, stderr = proc.communicate()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, full, stdout, stderr)
         elif bconn == "ssh-linux-sftp":
             opts = self._ssh_base_opts(is_scp=False) # sftp uses -P (uppercase) too!
             opts = opts.replace("-p ", "-P ") # Quick fix
@@ -162,8 +181,12 @@ class SshLinuxConnector(Connector):
                 full = f'echo put "{local_path}" "{remote_path}" | sftp {opts} {sftp_opts} {target_str}'
             else:
                 full = f"echo 'put {shlex.quote(local_path)} {shlex.quote(remote_path)}' | sftp {opts} {sftp_opts} {target_str}"
-            logger.info(f"[SSH] CMD: {full}")
-            subprocess.run(full, shell=True, check=True)
+            logger.info(f"[SSH-CP] CMD: {full}")
+            proc = subprocess.Popen(full, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            logger.info(f"[SSH-CP] Process started with PID: {proc.pid}")
+            stdout, stderr = proc.communicate()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, full, stdout, stderr)
         elif bconn == "ssh-linux-rsync":
             opts = self._ssh_base_opts(is_scp=False)
             rsync_opts = self.target.get("rsync_opts") or ""
@@ -172,8 +195,12 @@ class SshLinuxConnector(Connector):
                 full = f'rsync -av {rsync_opts} -e "{ssh_part}" "{local_path}" {target_str}:"{remote_path}"'
             else:
                 full = f"rsync -av {rsync_opts} -e \"{ssh_part}\" {shlex.quote(local_path)} {target_str}:{shlex.quote(remote_path)}"
-            logger.info(f"[SSH] CMD: {full}")
-            subprocess.run(full, shell=True, check=True)
+            logger.info(f"[SSH-CP] CMD: {full}")
+            proc = subprocess.Popen(full, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            logger.info(f"[SSH-CP] Process started with PID: {proc.pid}")
+            stdout, stderr = proc.communicate()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, full, stdout, stderr)
 
     def copy_from_target(self, remote_path: str, local_path: str):
         bconn = self.target["backend_connect"]
@@ -186,8 +213,12 @@ class SshLinuxConnector(Connector):
                 full = f'scp -O {opts} {scp_opts} {target_str}:"{remote_path}" "{local_path}"'
             else:
                 full = f"scp -O {opts} {scp_opts} {target_str}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
-            logger.info(f"[SSH] CMD: {full}")
-            subprocess.run(full, shell=True, check=True)
+            logger.info(f"[SSH-CP] CMD: {full}")
+            proc = subprocess.Popen(full, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            logger.info(f"[SSH-CP] Process started with PID: {proc.pid}")
+            stdout, stderr = proc.communicate()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, full, stdout, stderr)
         elif bconn == "ssh-linux-sftp":
             opts = self._ssh_base_opts(is_scp=False).replace("-p ", "-P ")
             sftp_opts = self.target.get("sftp_opts") or ""
@@ -195,8 +226,12 @@ class SshLinuxConnector(Connector):
                 full = f'echo get "{remote_path}" "{local_path}" | sftp {opts} {sftp_opts} {target_str}'
             else:
                 full = f"echo 'get {shlex.quote(remote_path)} {shlex.quote(local_path)}' | sftp {opts} {sftp_opts} {target_str}"
-            logger.info(f"[SSH] CMD: {full}")
-            subprocess.run(full, shell=True, check=True)
+            logger.info(f"[SSH-CP] CMD: {full}")
+            proc = subprocess.Popen(full, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            logger.info(f"[SSH-CP] Process started with PID: {proc.pid}")
+            stdout, stderr = proc.communicate()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, full, stdout, stderr)
         elif bconn == "ssh-linux-rsync":
             opts = self._ssh_base_opts(is_scp=False)
             rsync_opts = self.target.get("rsync_opts") or ""
@@ -205,8 +240,12 @@ class SshLinuxConnector(Connector):
                 full = f'rsync -av {rsync_opts} -e "{ssh_part}" {target_str}:"{remote_path}" "{local_path}"'
             else:
                 full = f"rsync -av {rsync_opts} -e \"{ssh_part}\" {target_str}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
-            logger.info(f"[SSH] CMD: {full}")
-            subprocess.run(full, shell=True, check=True)
+            logger.info(f"[SSH-CP] CMD: {full}")
+            proc = subprocess.Popen(full, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            logger.info(f"[SSH-CP] Process started with PID: {proc.pid}")
+            stdout, stderr = proc.communicate()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, full, stdout, stderr)
 
 def get_connector(target: dict) -> Connector:
     target = dict(target)
@@ -302,7 +341,8 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     if excludes:
         xd_part = "/XD " + " ".join(f'"{x}"' for x in excludes)
         
-    robo_cmd = f'robocopy "{src_dir}" "{out_dir}" *.* {xd_part} /R:3 /W:2'
+    robo_opts = conn.target.get("robocopy_opts") or ""
+    robo_cmd = f'robocopy "{src_dir}" "{out_dir}" *.* {xd_part} /R:3 /W:2 {robo_opts}'
     logger.info(messages.MSG_RUNNING_ROBOCOPY.format(robo_cmd))
     conn.run_cmd(robo_cmd, check=False) # Robocopy returns non-zero on success often
     

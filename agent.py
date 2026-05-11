@@ -74,11 +74,17 @@ def process_job(job):
                 with open(s["path"], "r", encoding="utf-8") as f:
                     post_script = {"name": s["name"], "content": f.read()}
             
-        gpg_pubkey_path = "/data/gpg/gpg.asc" # defined in docker environment
-        if not os.path.exists(gpg_pubkey_path):
-            # Fallback for local testing
-            gpg_pubkey_path = os.path.join(os.getcwd(), "gpg.asc")
-        
+        # Get GPG key path from task or default
+        gpg_pubkey_path = task.get("gpg_key") or ""
+        if gpg_pubkey_path and not os.path.exists(gpg_pubkey_path):
+            # Fallback for local testing if not in task or not found
+            fallback = os.path.join(os.getcwd(), "gpg.asc")
+            if os.path.exists(fallback):
+                gpg_pubkey_path = fallback
+
+        # Effective backup dir
+        effective_backup_dir = task.get("backup_dir") or DEFAULT_BACKUP_DIR
+
         # Run backup
         local_file = runner.run_backup_job(
             task=task,
@@ -86,7 +92,7 @@ def process_job(job):
             pre_script=pre_script,
             post_script=post_script,
             gpg_pubkey_path=gpg_pubkey_path,
-            backup_dir=DEFAULT_BACKUP_DIR
+            backup_dir=effective_backup_dir
         )
         
         logger.info(messages.MSG_JOB_SUCCESS.format(job_id, local_file))
