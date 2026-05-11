@@ -68,11 +68,17 @@ def process_job(job):
             if s and os.path.exists(s["path"]):
                 with open(s["path"], "r", encoding="utf-8") as f:
                     pre_script = {"name": s["name"], "content": f.read()}
+            else:
+                missing_path = s["path"] if s else "<нет записи>"
+                raise FileNotFoundError(messages.MSG_SCRIPT_NOT_FOUND.format(task["pre_script_id"], missing_path))
         if task["post_script_id"]:
             s = db.fetch_one("SELECT path, name FROM script WHERE id = ?", (task["post_script_id"],))
             if s and os.path.exists(s["path"]):
                 with open(s["path"], "r", encoding="utf-8") as f:
                     post_script = {"name": s["name"], "content": f.read()}
+            else:
+                missing_path = s["path"] if s else "<нет записи>"
+                raise FileNotFoundError(messages.MSG_SCRIPT_NOT_FOUND.format(task["post_script_id"], missing_path))
             
         # Get GPG key path from task or default
         gpg_pubkey_path = task.get("gpg_key") or ""
@@ -96,7 +102,7 @@ def process_job(job):
         )
         
         logger.info(messages.MSG_JOB_SUCCESS.format(job_id, local_file))
-        db.execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_SUCCESS, services.utc_now().isoformat(), job_id))
+        db.execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_SUCCESS, services.db_time(), job_id))
     except Exception as e:
         error_msg = str(e)
         import subprocess
@@ -108,7 +114,7 @@ def process_job(job):
                 error_msg += f"\nДетали ошибки: {stderr}"
         logger.error(messages.MSG_JOB_FAILED.format(job_id, error_msg))
         logger.debug(traceback.format_exc())
-        db.execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_FAILED, services.utc_now().isoformat(), job_id))
+        db.execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_FAILED, services.db_time(), job_id))
 
 def agent_loop():
     logger.info(messages.MSG_AGENT_START.format(AGENT_MODE))
@@ -130,10 +136,7 @@ def agent_loop():
             now_utc = services.utc_now()
             now_str = now_utc.isoformat()
             logger.info(messages.LOG_CHECKING_DUE.format(status=messages.STATUS_PENDING, now=now_str))
-            due_job_row = db.fetch_one(
-                "SELECT * FROM jobs WHERE status = ? AND start_at <= ? ORDER BY id ASC LIMIT 1", 
-                (messages.STATUS_PENDING, now_str)
-            )
+            due_job_row = services.get_due_pending_job(now_utc)
             
             if due_job_row:
                 due_job = dict(due_job_row)
@@ -141,6 +144,8 @@ def agent_loop():
                 # If a job was processed, skip sleep and check for next due job immediately
                 if AGENT_MODE != "ONETIME":
                     continue
+            else:
+                logger.info(messages.MSG_NO_DUE_JOB)
         
         if AGENT_MODE == "ONETIME":
             break

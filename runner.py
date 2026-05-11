@@ -18,8 +18,8 @@ logger = logging.getLogger("agent.runner")
 class Connector:
     def __init__(self, target: dict):
         self.target = dict(target)
-        self.ip = self.target["host"]
-        self.port = self.target["port"]
+        self.ip = self.target.get("host")
+        self.port = self.target.get("port") or 22
         self.ssh_key = self.target.get("ssh_key_path", "")
 
     def run_cmd(self, cmd: str, check=True) -> subprocess.CompletedProcess: 
@@ -44,21 +44,25 @@ class Connector:
         with open(local_tmp, "w", encoding="utf-8", newline='\n') as f:
             f.write(script_content)
 
+        execution_error = None
         try:
             self.copy_to_target(local_tmp, remote_script_path)
             if is_windows:
-                # Grant execution rights if possible, then run
-                self.run_cmd(f'icacls "{remote_script_path}" /grant "%USERNAME%:RX"', check=False)
+                self.run_cmd(f'icacls "{remote_script_path}" /grant "%USERNAME%:RX"')
                 self.run_cmd(f'"{remote_script_path}"')
             else:
                 self.run_cmd(f"chmod +x {shlex.quote(remote_script_path)} && {shlex.quote(remote_script_path)}")
+        except Exception as exc:
+            execution_error = exc
+            raise
         finally:
             if os.path.exists(local_tmp):
                 os.remove(local_tmp)
+            cleanup_check = execution_error is None
             if is_windows:
-                self.run_cmd(f'del /Q "{remote_script_path}"', check=False)
+                self.run_cmd(f'del /Q "{remote_script_path}"', check=cleanup_check)
             else:
-                self.run_cmd(f"rm -f {shlex.quote(remote_script_path)}", check=False)
+                self.run_cmd(f"rm -f {shlex.quote(remote_script_path)}", check=cleanup_check)
 
 class LocalWindowsConnector(Connector):
     def get_tmp_dir(self) -> str:
@@ -82,6 +86,8 @@ class LocalWindowsConnector(Connector):
         res = self.run_cmd(cmd, check=False)
         if res.returncode > 7: # Robocopy success codes are 0-7
             raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
+        if f.lower() != rf.lower():
+            self.run_cmd(f'move /Y "{os.path.join(rd, f)}" "{remote_path}"')
 
     def copy_from_target(self, remote_path: str, local_path: str):
         rd, rf = os.path.split(os.path.abspath(remote_path))
@@ -91,6 +97,8 @@ class LocalWindowsConnector(Connector):
         res = self.run_cmd(cmd, check=False)
         if res.returncode > 7:
             raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
+        if rf.lower() != f.lower():
+            self.run_cmd(f'move /Y "{os.path.join(d, rf)}" "{local_path}"')
 
 class LocalLinuxConnector(Connector):
     def run_cmd(self, cmd: str, check=True) -> subprocess.CompletedProcess:
@@ -106,20 +114,20 @@ class LocalLinuxConnector(Connector):
         bconn = self.target["backend_connect"]
         if bconn == "local-linux-cp":
             opts = self.target.get("cp_opts", "")
-            cmd = f"cp {opts} {shlex.quote(local_path)} {shlex.quote(os.path.dirname(remote_path))}/"
+            cmd = f"cp {opts} {shlex.quote(local_path)} {shlex.quote(remote_path)}"
         else:
             opts = self.target.get("rsync_opts", "")
-            cmd = f"rsync {opts} {shlex.quote(local_path)} {shlex.quote(os.path.dirname(remote_path))}/"
+            cmd = f"rsync {opts} {shlex.quote(local_path)} {shlex.quote(remote_path)}"
         self.run_cmd(cmd)
 
     def copy_from_target(self, remote_path: str, local_path: str):
         bconn = self.target["backend_connect"]
         if bconn == "local-linux-cp":
             opts = self.target.get("cp_opts", "")
-            cmd = f"cp {opts} {shlex.quote(remote_path)} {shlex.quote(os.path.dirname(local_path))}/"
+            cmd = f"cp {opts} {shlex.quote(remote_path)} {shlex.quote(local_path)}"
         else:
             opts = self.target.get("rsync_opts", "")
-            cmd = f"rsync {opts} {shlex.quote(remote_path)} {shlex.quote(os.path.dirname(local_path))}/"
+            cmd = f"rsync {opts} {shlex.quote(remote_path)} {shlex.quote(local_path)}"
         self.run_cmd(cmd)
 
 class SshLinuxConnector(Connector):
@@ -264,7 +272,7 @@ def get_job_state_paths(task_name: str, tmp_dir: str) -> tuple[str, str]:
 
 def read_remote_int(conn: Connector, path: str, default=0) -> int:
     script = f'cat {shlex.quote(path)} 2>/dev/null || echo {default}'
-    cp = conn.run_cmd(script, check=False)
+    cp = conn.run_cmd(script)
     out = (cp.stdout or "").strip()
     if not out: return default
     s = out.splitlines()[-1]
@@ -288,7 +296,7 @@ def do_tar_backup(task: dict, conn: Connector, ts: str) -> str:
         inc_seq = read_remote_int(conn, seq_path, 0)
         if task["inc_count"] is not None and inc_seq >= task["inc_count"]:
             inc_seq = 0
-            conn.run_cmd(f"rm -f {shlex.quote(snar_path)}", check=False)
+            conn.run_cmd(f"rm -f {shlex.quote(snar_path)}")
         tar_name = f"{ts}_{safe_name}_inc{inc_seq}.tar.gz"
         inc_opt = f"--listed-incremental={shlex.quote(snar_path)}"
     else:
@@ -341,7 +349,14 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     robo_opts = conn.target.get("robocopy_opts") or ""
     robo_cmd = f'robocopy "{src_dir}" "{out_dir}" *.* {xd_part} /R:3 /W:2 {robo_opts}'
     logger.info(messages.MSG_RUNNING_ROBOCOPY.format(robo_cmd))
-    conn.run_cmd(robo_cmd, check=False) # Robocopy returns non-zero on success often
+    robo_res = conn.run_cmd(robo_cmd, check=False) # Robocopy returns non-zero on success often
+    if robo_res.returncode > 7:
+        raise subprocess.CalledProcessError(
+            robo_res.returncode,
+            robo_cmd,
+            robo_res.stdout,
+            robo_res.stderr or messages.MSG_ROBOCOPY_FAILED.format(robo_res.returncode),
+        )
     
     tar_cmd = f'tar -czf "{tar_path}" -C "{out_dir}" .'
     logger.info(messages.MSG_RUNNING_WIN_TAR.format(tar_cmd))
@@ -349,9 +364,9 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     
     # Cleanup temp dir (using connector to be safe)
     if is_windows:
-        conn.run_cmd(f'rmdir /S /Q "{out_dir}"', check=False)
+        conn.run_cmd(f'rmdir /S /Q "{out_dir}"')
     else:
-        conn.run_cmd(f'rm -rf {shlex.quote(out_dir)}', check=False)
+        conn.run_cmd(f"rm -rf {shlex.quote(out_dir)}")
     
     return tar_path
 
@@ -367,7 +382,7 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey
         if not gpg_pubkey_path or not os.path.exists(gpg_pubkey_path):
             raise ValueError(f"Шифрование включено, но GPG-ключ не найден или не указан: {gpg_pubkey_path}")
         
-        remote_pubkey_tmp = os.path.join(tmp_dir, f"pubkey_{ts}.asc")
+        remote_pubkey_tmp = os.path.join(tmp_dir, f"pubkey_{ts}.asc") if is_windows else f"{tmp_dir}/pubkey_{ts}.asc"
         conn.copy_to_target(gpg_pubkey_path, remote_pubkey_tmp)
     
     remote_gpg_path = remote_tar_path + ".gpg"
@@ -472,18 +487,18 @@ def run_backup_job(task: dict, target: dict, pre_script: dict, post_script: dict
         tar_to_del = final_remote_path
         final_remote_path = do_gpg_encrypt(task, conn, final_remote_path, gpg_pubkey_path, ts)
         if is_windows:
-            conn.run_cmd(f'del /Q "{tar_to_del}"', check=False)
+            conn.run_cmd(f'del /Q "{tar_to_del}"')
         else:
-            conn.run_cmd(f"rm -f {shlex.quote(tar_to_del)}", check=False)
+            conn.run_cmd(f"rm -f {shlex.quote(tar_to_del)}")
         
     # 4. Split
     if task.get("split"):
         parts = do_split(task, conn, final_remote_path)
         # Cleanup unsplit file
         if is_windows:
-            conn.run_cmd(f'del /Q "{final_remote_path}"', check=False)
+            conn.run_cmd(f'del /Q "{final_remote_path}"')
         else:
-            conn.run_cmd(f"rm -f {shlex.quote(final_remote_path)}", check=False)
+            conn.run_cmd(f"rm -f {shlex.quote(final_remote_path)}")
     else:
         parts = [final_remote_path]
         
@@ -498,9 +513,9 @@ def run_backup_job(task: dict, target: dict, pre_script: dict, post_script: dict
             local_files.append(local_dst)
             # Cleanup part on remote
             if is_windows:
-                conn.run_cmd(f'del /Q "{part}"', check=False)
+                conn.run_cmd(f'del /Q "{part}"')
             else:
-                conn.run_cmd(f"rm -f {shlex.quote(part)}", check=False)
+                conn.run_cmd(f"rm -f {shlex.quote(part)}")
         except Exception as e:
             # Handle potential split part issues
             logger.error(f"Error downloading {part}: {e}")

@@ -3,15 +3,21 @@ import os
 import db
 import services
 import validators
+import messages
 from messages import MESSAGES
-from config import DEFAULT_BACKUP_DIR
+from config import DEFAULT_BACKUP_DIR, setup_logging
 import datetime
+
+logger = setup_logging("backup", "interface.log")
 
 def clear_screen():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 def wait_enter():
     input(MESSAGES["press_enter"])
+
+def print_hint(text):
+    print(f"{MESSAGES['hint_prefix']}{text}")
 
 def print_table(headers, rows):
     if not rows:
@@ -102,9 +108,10 @@ def keys_menu():
                 wait_enter()
                 continue
             
-            print("\nВНИМАНИЕ: Убедитесь, что файл приватного ключа имеет права 0600 (только чтение для владельца). Иначе подключение по SSH может завершиться ошибкой 'Permissions are too open'.")
+            print_hint(MESSAGES["ssh_key_permissions_hint"])
             try:
-                services.create_ssh_key(name, desc, path)
+                key_id = services.create_ssh_key(name, desc, path)
+                logger.info("Через интерфейс добавлен SSH-ключ: id=%s name=%s", key_id, name)
                 print("Ключ добавлен.")
             except Exception as e:
                 print(f"Ошибка: {e}")
@@ -113,6 +120,7 @@ def keys_menu():
             try:
                 key_id = int(input("Введите id ключа для удаления: ").strip())
                 services.delete_ssh_key(key_id)
+                logger.info("Через интерфейс удален SSH-ключ: id=%s", key_id)
                 print("Ключ удален.")
             except Exception as e:
                 print(f"Ошибка: {e}")
@@ -153,7 +161,8 @@ def scripts_menu():
                 continue
                 
             try:
-                services.create_script(name, desc, path)
+                script_id = services.create_script(name, desc, path)
+                logger.info("Через интерфейс добавлен скрипт: id=%s name=%s", script_id, name)
                 print("Скрипт добавлен.")
             except Exception as e:
                 print(f"Ошибка: {e}")
@@ -163,6 +172,7 @@ def scripts_menu():
             try:
                 script_id = int(input("Введите id скрипта для удаления: ").strip())
                 services.delete_script(script_id)
+                logger.info("Через интерфейс удален скрипт: id=%s", script_id)
                 print("Скрипт удален.")
             except Exception as e:
                 print(f"Ошибка: {e}")
@@ -207,10 +217,31 @@ def hosts_menu():
             try:
                 t_id = int(input("Введите id хоста для удаления: ").strip())
                 services.delete_target(t_id)
+                logger.info("Через интерфейс удален хост: id=%s", t_id)
                 print("Хост удален.")
             except Exception as e:
                 print(f"Ошибка: {e}")
             wait_enter()
+
+def fill_backend_options(data):
+    for key in ("ssh_opts", "rsync_opts", "sftp_opts", "scp_opts", "cp_opts", "robocopy_opts"):
+        data[key] = ""
+
+    backend_connect = data["backend_connect"]
+    if backend_connect.startswith("ssh-linux-"):
+        data["ssh_opts"] = input("Доп. опции SSH: ").strip()
+
+    if backend_connect in ("local-linux-rsync", "ssh-linux-rsync"):
+        data["rsync_opts"] = input("Доп. опции rsync: ").strip()
+    elif backend_connect == "ssh-linux-sftp":
+        data["sftp_opts"] = input("Доп. опции sftp: ").strip()
+    elif backend_connect == "ssh-linux-scp":
+        data["scp_opts"] = input("Доп. опции scp: ").strip()
+    elif backend_connect == "local-linux-cp":
+        data["cp_opts"] = input("Доп. опции cp: ").strip()
+
+    if data["backend_copy"] == "robocopy-tar":
+        data["robocopy_opts"] = input("Доп. опции robocopy: ").strip()
 
 def add_host():
     print("--- Добавление хоста ---")
@@ -219,9 +250,11 @@ def add_host():
     data["description"] = input("Описание: ").strip()
     
     print("Бекенды копирования: tar, robocopy-tar (только для Windows)")
+    print_hint(MESSAGES["backend_copy_hint"])
     data["backend_copy"] = input("Бекенд копирования [tar]: ").strip() or "tar"
     
     print("Бекенды подключения: local-windows, local-linux-cp, local-linux-rsync, ssh-linux-scp, ssh-linux-sftp, ssh-linux-rsync")
+    print_hint(MESSAGES["backend_connect_hint"])
     data["backend_connect"] = input("Бекенд подключения [ssh-linux-scp]: ").strip() or "ssh-linux-scp"
     
     if data["backend_connect"].startswith("local-"):
@@ -249,12 +282,7 @@ def add_host():
     active_str = input("Активно? [Y/n]: ").strip().lower()
     data["active"] = active_str not in ('n', 'no', 'нет')
     
-    data["ssh_opts"] = input("Доп. опции SSH: ").strip()
-    data["rsync_opts"] = input("Доп. опции rsync: ").strip()
-    data["sftp_opts"] = input("Доп. опции sftp: ").strip()
-    data["scp_opts"] = input("Доп. опции scp: ").strip()
-    data["cp_opts"] = input("Доп. опции cp: ").strip()
-    data["robocopy_opts"] = input("Доп. опции robocopy: ").strip()
+    fill_backend_options(data)
     
     print("\nПодтверждение данных:")
     for k, v in data.items():
@@ -269,7 +297,8 @@ def add_host():
     confirm = input("Сохранить? [Y/n]: ").strip().lower()
     if confirm not in ('n', 'no', 'нет'):
         try:
-            services.create_target(data)
+            target_id = services.create_target(data)
+            logger.info("Через интерфейс добавлен хост: id=%s name=%s", target_id, data["name"])
             print("Хост успешно добавлен.")
         except Exception as e:
             print(f"Ошибка сохранения: {e}")
@@ -323,6 +352,7 @@ def edit_host():
                 
             try:
                 services.update_target(h_id, data)
+                logger.info("Через интерфейс обновлен хост: id=%s", h_id)
                 print("Изменения сохранены.")
             except Exception as e:
                 print(f"Ошибка сохранения: {e}")
@@ -346,7 +376,7 @@ def tasks_menu():
         clear_screen()
         print("=== Конфигурации задач ===")
         tasks = services.list_tasks()
-        headers = ["id", "Имя", "Описание", "Объект", "Активно", "Пре-скрипт ID", "Пре-скрипт Имя", "Пост-скрипт ID", "Пост-скрипт Имя", "cron", "include", "exclude", "Инкремент", "Инкремент кол-во", "Шифровать", "GPG-ключ", "Директория", "Разделять", "Размер (МБ)"]
+        headers = ["id", "Имя", "Описание", "Объект", "Активно", "Пре-скрипт", "Пост-скрипт", "cron", "include", "exclude", "Инкремент", "Количество инкрементов", "Шифровать", "GPG-ключ", "Директория для бекапа", "Разделять", "Размер архива, МБ"]
         rows = []
         for t in tasks:
             tgt = services.get_target(t["target_id"])
@@ -364,7 +394,7 @@ def tasks_menu():
                 
             rows.append([
                 t["id"], t["name"], t["description"], tgt_name, "Да" if t["active"] else "Нет",
-                t["pre_script_id"] or "", pre_name, t["post_script_id"] or "", post_name, t["cron"] or "", t["include"], t["exclude"],
+                pre_name, post_name, t["cron"] or "", t["include"], t["exclude"],
                 "Да" if t["incremental"] else "Нет", t["inc_count"],
                 "Да" if t["encrypt"] else "Нет", t["gpg_key"], t["backup_dir"],
                 "Да" if t["split"] else "Нет", t["split_size_mb10"] or ""
@@ -391,6 +421,7 @@ def tasks_menu():
             try:
                 t_id = int(input("Введите id задачи для удаления: ").strip())
                 services.delete_task(t_id)
+                logger.info("Через интерфейс удалена конфигурация: id=%s", t_id)
                 print("Конфигурация удалена.")
             except Exception as e:
                 print(f"Ошибка: {e}")
@@ -479,6 +510,7 @@ def add_task():
     if confirm not in ('n', 'no', 'нет'):
         try:
             services.create_task(data)
+            logger.info("Через интерфейс добавлена конфигурация: name=%s", data["name"])
             print("Конфигурация успешно добавлена.")
         except Exception as e:
             print(f"Ошибка сохранения: {e}")
@@ -538,6 +570,7 @@ def edit_task():
                 
             try:
                 services.update_task(t_id, data)
+                logger.info("Через интерфейс обновлена конфигурация: id=%s", t_id)
                 print("Изменения сохранены (поле upd установлено в 1).")
             except Exception as e:
                 print(f"Ошибка сохранения: {e}")
@@ -597,6 +630,7 @@ def jobs_menu():
             if task_id_str.isdigit():
                 try:
                     services.create_job(int(task_id_str))
+                    logger.info("Через интерфейс создано разовое задание для task_id=%s", task_id_str)
                     print("Задание создано (pending).")
                 except Exception as e:
                     print(f"Ошибка: {e}")
@@ -606,6 +640,7 @@ def jobs_menu():
             if job_id_str.isdigit():
                 try:
                     services.cancel_job(int(job_id_str))
+                    logger.info("Через интерфейс отменено задание: id=%s", job_id_str)
                     print("Задание отменено.")
                 except Exception as e:
                     print(f"Ошибка: {e}")
@@ -618,24 +653,14 @@ def copies_menu():
         print("=== Список копий ===")
         print(f"Директория: {DEFAULT_BACKUP_DIR}")
         
-        # Collect all unique backup directories
-        dirs_to_scan = {DEFAULT_BACKUP_DIR}
-        tasks = services.list_tasks()
-        for t in tasks:
-            if t["backup_dir"]:
-                dirs_to_scan.add(t["backup_dir"])
-        
-        headers = ["Имя файла", "Размер (МБ)", "Папка"]
+        headers = ["Имя файла", "Размер (МБ)"]
         rows = []
-        for d in sorted(list(dirs_to_scan)):
-            if not os.path.exists(d):
-                continue
-            for f in os.listdir(d):
-                path = os.path.join(d, f)
+        if os.path.exists(DEFAULT_BACKUP_DIR):
+            for f in os.listdir(DEFAULT_BACKUP_DIR):
+                path = os.path.join(DEFAULT_BACKUP_DIR, f)
                 if os.path.isfile(path):
-                    # TZ: 1MB = 10^6 bytes
                     size_mb = os.path.getsize(path) / 1000000
-                    rows.append([f, f"{size_mb:.2f}", d])
+                    rows.append([f, f"{size_mb:.2f}"])
         
         if not rows:
             print("Бэкапы не найдены.")

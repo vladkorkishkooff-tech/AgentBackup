@@ -17,6 +17,10 @@ TZ = os.getenv("TZ", "UTC")
 def setup_logging(name: str, log_file: str):
     logger = logging.getLogger(name)
     logger.setLevel(LOG_LEVEL)
+    logger.propagate = False
+
+    if logger.handlers:
+        return logger
     
     formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     

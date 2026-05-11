@@ -9,6 +9,15 @@ DB_PATH = DB_DIR / "db.db"
 
 _local = threading.local()
 
+def _get_logger():
+    # SQL вызывается и интерфейсом, и агентом. Берем активный логгер приложения,
+    # чтобы DEBUG-запросы попадали в правильный файл логов.
+    for base_name in ("backup", "agent"):
+        base_logger = logging.getLogger(base_name)
+        if base_logger.handlers:
+            return logging.getLogger(f"{base_name}.db")
+    return logging.getLogger("db")
+
 def get_connection():
     if not hasattr(_local, "conn"):
         DB_DIR.mkdir(exist_ok=True)
@@ -103,7 +112,7 @@ def init_db():
 def fetch_all(query: str, params: tuple = ()):
     conn = get_connection()
     cursor = conn.cursor()
-    logger = logging.getLogger("agent")
+    logger = _get_logger()
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL FETCH_ALL] {query} | PARAMS: {params}")
     cursor.execute(query, params)
@@ -115,7 +124,7 @@ def fetch_all(query: str, params: tuple = ()):
 def fetch_one(query: str, params: tuple = ()):
     conn = get_connection()
     cursor = conn.cursor()
-    logger = logging.getLogger("agent")
+    logger = _get_logger()
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL FETCH_ONE] {query} | PARAMS: {params}")
     cursor.execute(query, params)
@@ -127,7 +136,7 @@ def fetch_one(query: str, params: tuple = ()):
 def execute(query: str, params: tuple = ()) -> int:
     conn = get_connection()
     cursor = conn.cursor()
-    logger = logging.getLogger("agent")
+    logger = _get_logger()
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL EXECUTE] {query} | PARAMS: {params}")
     cursor.execute(query, params)

@@ -1,5 +1,4 @@
 # validators.py
-import re
 import os
 from croniter import croniter
 import messages
@@ -17,11 +16,6 @@ def validate_target(data: dict):
     if not b_conn:
         errors.append(messages.ERR_FIELD_REQUIRED.format("backend_connect"))
         
-    # TZ allowed combinations (line 245)
-    allowed = {
-        "tar": ["local-linux-cp", "local-linux-rsync", "ssh-linux-scp", "ssh-linux-sftp", "ssh-linux-rsync"],
-        "robocopy-tar": ["local-windows"]
-    }
     port = data.get("port")
     if port is not None and port != "":
         try:
@@ -41,6 +35,14 @@ def validate_target(data: dict):
     elif bc == "robocopy-tar":
         if bcon != "local-windows":
             errors.append("Для бекенда robocopy-tar допустимо только local-windows")
+
+    if bcon and not bcon.startswith("local-"):
+        if not data.get("host"):
+            errors.append(messages.ERR_FIELD_REQUIRED.format("host"))
+        if not data.get("user"):
+            errors.append(messages.ERR_FIELD_REQUIRED.format("user"))
+        if not data.get("port"):
+            errors.append(messages.ERR_FIELD_REQUIRED.format("port"))
             
     return errors
 
@@ -80,13 +82,9 @@ def validate_task(data: dict):
             exc = data.get("exclude") or ""
             if ";" in inc:
                 errors.append("Для robocopy-tar в include допускается только один путь.")
-            elif " " in inc or not re.match(r'^[a-zA-Z0-9_\\\-.:]+$', inc):
-                errors.append("Для robocopy-tar путь в include не должен содержать пробелов и спецсимволов.")
                 
             if ";" in exc:
                 errors.append("Для robocopy-tar в exclude допускается только один путь.")
-            elif exc and (" " in exc or not re.match(r'^[a-zA-Z0-9_\\\-.:]+$', exc)):
-                errors.append("Для robocopy-tar путь в exclude не должен содержать пробелов и спецсимволов.")
                 
         if target["backend_connect"] == "local-windows" and data.get("incremental"):
             errors.append("Инкрементное резервное копирование (incremental) не работает с local-windows.")
