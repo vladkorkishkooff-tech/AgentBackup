@@ -92,7 +92,15 @@ def process_job(job):
         logger.info(messages.MSG_JOB_SUCCESS.format(job_id, local_file))
         db.execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_SUCCESS, services.utc_now().isoformat(), job_id))
     except Exception as e:
-        logger.error(messages.MSG_JOB_FAILED.format(job_id, str(e)))
+        error_msg = str(e)
+        import subprocess
+        if isinstance(e, subprocess.CalledProcessError):
+            stderr = (e.stderr or "").strip()
+            if "Permissions" in stderr and "too open" in stderr:
+                error_msg += f"\nВНИМАНИЕ: Ошибка прав доступа к SSH-ключу! Убедитесь, что права на ключ установлены как 0600.\nДетали: {stderr}"
+            elif stderr:
+                error_msg += f"\nДетали ошибки: {stderr}"
+        logger.error(messages.MSG_JOB_FAILED.format(job_id, error_msg))
         logger.debug(traceback.format_exc())
         db.execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_FAILED, services.utc_now().isoformat(), job_id))
 

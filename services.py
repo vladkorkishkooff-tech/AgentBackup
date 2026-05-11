@@ -22,7 +22,6 @@ def prepare_ssh_keys():
         if src.exists():
             dst = ssh_dir / f"key_{k['id']}"
             shutil.copy2(src, dst)
-            os.chmod(str(dst), 0o600)
 
 def get_local_tz():
     try:

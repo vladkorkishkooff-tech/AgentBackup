@@ -95,6 +95,7 @@ def keys_menu():
             path = input("Путь к ключу: ").strip()
             if not os.path.exists(path):
                 print("Предупреждение: Файл ключа не найден по указанному пути, но запись будет создана.")
+            print("\nВНИМАНИЕ: Убедитесь, что файл приватного ключа имеет права 0600 (только чтение для владельца). Иначе подключение по SSH может завершиться ошибкой 'Permissions are too open'.")
             try:
                 services.create_ssh_key(name, desc, path)
                 print("Ключ добавлен.")
