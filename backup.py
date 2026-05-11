@@ -618,16 +618,28 @@ def copies_menu():
         print("=== Список копий ===")
         print(f"Директория: {DEFAULT_BACKUP_DIR}")
         
-        if not os.path.exists(DEFAULT_BACKUP_DIR):
-            print("Директория по умолчанию не существует.")
-        else:
-            headers = ["Имя файла", "Размер (МБ)"]
-            rows = []
-            for f in os.listdir(DEFAULT_BACKUP_DIR):
-                path = os.path.join(DEFAULT_BACKUP_DIR, f)
+        # Collect all unique backup directories
+        dirs_to_scan = {DEFAULT_BACKUP_DIR}
+        tasks = services.list_tasks()
+        for t in tasks:
+            if t["backup_dir"]:
+                dirs_to_scan.add(t["backup_dir"])
+        
+        headers = ["Имя файла", "Размер (МБ)", "Папка"]
+        rows = []
+        for d in sorted(list(dirs_to_scan)):
+            if not os.path.exists(d):
+                continue
+            for f in os.listdir(d):
+                path = os.path.join(d, f)
                 if os.path.isfile(path):
-                    size_mb = os.path.getsize(path) / (1024 * 1024)
-                    rows.append([f, f"{size_mb:.2f}"])
+                    # TZ: 1MB = 10^6 bytes
+                    size_mb = os.path.getsize(path) / 1000000
+                    rows.append([f, f"{size_mb:.2f}", d])
+        
+        if not rows:
+            print("Бэкапы не найдены.")
+        else:
             print_table(headers, rows)
             
         print("\nОпции:")

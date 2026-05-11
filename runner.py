@@ -350,9 +350,11 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     logger.info(messages.MSG_RUNNING_WIN_TAR.format(tar_cmd))
     conn.run_cmd(tar_cmd)
     
-    # Cleanup temp dir (local windows)
-    if os.path.exists(out_dir):
-        shutil.rmtree(out_dir, ignore_errors=True)
+    # Cleanup temp dir (using connector to be safe)
+    if is_windows:
+        conn.run_cmd(f'rmdir /S /Q "{out_dir}"', check=False)
+    else:
+        conn.run_cmd(f'rm -rf {shlex.quote(out_dir)}', check=False)
     
     return tar_path
 
@@ -372,12 +374,11 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey
     logger.info(messages.MSG_RUNNING_GPG)
     if is_windows:
         # Use temp GNUPGHOME to not touch user keyring
-        gpg_home = os.path.join(tmp_dir, f"gnupg_{ts}")
         script = f"""
-set GNUPGHOME={gpg_home}
+set "GNUPGHOME=%TEMP%\\gnupg_tmp_{ts}"
 if not exist "%GNUPGHOME%" mkdir "%GNUPGHOME%"
 gpg --batch --import "{remote_pubkey_tmp}"
-for /f "tokens=10 delims=:" %%a in ('gpg --batch --with-colons --list-keys') do set FP=%%a
+for /f "tokens=10 delims=:" %%a in ('gpg --batch --with-colons --list-keys ^| findstr /C:"fpr"') do set FP=%%a
 gpg --batch --yes --trust-model always --output "{remote_gpg_path}" --encrypt --recipient %FP% "{remote_tar_path}"
 del /Q "{remote_pubkey_tmp}"
 rmdir /S /Q "%GNUPGHOME%"
@@ -427,7 +428,8 @@ while (($read = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {{
 }}
 $in.Close()
 """
-        conn.run_cmd(f"powershell -Command \"{script}\"")
+        # Run powershell with the script
+        conn.run_cmd(f'powershell -Command "& {{ {script} }}"')
         # We need to list files to know how many parts were created
         cp = conn.run_cmd(f'dir /B "{parts_prefix}*"')
         return [os.path.join(os.path.dirname(remote_path), f.strip()) for f in (cp.stdout or "").strip().splitlines() if f.strip()]
