@@ -64,6 +64,7 @@ MESSAGES = {
     "press_enter": "\nНажмите Enter, чтобы продолжить...",
     "action_refresh": "🔄 1. Обновить",
     "action_back": "🔙 2. Вернуться в меню",
+    "options": "\nДоступные действия:",
     "hint_prefix": "\n💡 Подсказка: ",
     "saved": "✅ Изменения сохранены.",
     "cancelled": "🚫 Отмена.",

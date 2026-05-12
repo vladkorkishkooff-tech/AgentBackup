@@ -123,9 +123,9 @@ class LocalWindowsConnector(Connector):
         if not os.path.exists(local_path):
             raise FileNotFoundError(f"Файл не скопирован: {remote_path}")
 
-class LocalLinuxConnector(Connector):
+class LocalLinuxCPConnector(Connector):
     def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
-        logger.info(f"[Local] RUN: {cmd}")
+        logger.info(f"[Local-CP] RUN: {cmd}")
         if success_codes is None: success_codes = [0]
         res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
         if check and res.returncode not in success_codes:
@@ -135,6 +135,23 @@ class LocalLinuxConnector(Connector):
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("cp_opts") or ""
         self.run_cmd(f"cp {opts} {shlex.quote(local_path)} {shlex.quote(remote_path)}")
+
+    def copy_from_target(self, remote_path: str, local_path: str):
+        opts = self.target.get("cp_opts") or ""
+        self.run_cmd(f"cp {opts} {shlex.quote(remote_path)} {shlex.quote(local_path)}")
+
+class LocalLinuxRsyncConnector(Connector):
+    def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
+        logger.info(f"[Local-Rsync] RUN: {cmd}")
+        if success_codes is None: success_codes = [0]
+        res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+        if check and res.returncode not in success_codes:
+            raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
+        return res
+
+    def copy_to_target(self, local_path: str, remote_path: str):
+        opts = self.target.get("rsync_opts") or ""
+        self.run_cmd(f"rsync {opts} {shlex.quote(local_path)} {shlex.quote(remote_path)}")
 
     def copy_from_target(self, remote_path: str, local_path: str):
         opts = self.target.get("rsync_opts") or ""
@@ -197,7 +214,8 @@ class SSHRsyncConnector(SSHConnector):
 # ==========================================
 def get_connector(target: dict) -> Connector:
     bc = target.get("backend_connect")
-    if bc == "local-linux-cp" or bc == "local-linux-rsync": return LocalLinuxConnector(target)
+    if bc == "local-linux-cp": return LocalLinuxCPConnector(target)
+    if bc == "local-linux-rsync": return LocalLinuxRsyncConnector(target)
     if bc == "local-windows": return LocalWindowsConnector(target)
     if bc == "ssh-linux-scp": return SSHSCPConnector(target)
     if bc == "ssh-linux-sftp": return SSHSFTPConnector(target)
@@ -268,7 +286,9 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_path: str, pubkey_path: s
     remote_key = f"{conn.get_tmp_dir()}\\{ts}_{safe_name}.asc" if is_windows else f"{conn.get_tmp_dir()}/{ts}_{safe_name}.asc"
     conn.copy_to_target(pubkey_path, remote_key)
     if is_windows:
-        script = f'gpg --import "{win_path(remote_key)}"\nif %errorlevel% neq 0 exit /b %errorlevel%\ngpg --batch --yes --always-trust --encrypt --recipient-file "{win_path(remote_key)}" "{win_path(remote_path)}"\nif %errorlevel% neq 0 exit /b %errorlevel%'
+        win_key = win_path(remote_key)
+        win_file = win_path(remote_path)
+        script = f'gpg --batch --yes --always-trust --encrypt --recipient-file "{win_key}" "{win_file}"'
     else:
         script = f"gpg --batch --yes --always-trust --encrypt --recipient-file {shlex.quote(remote_key)} {shlex.quote(remote_path)}"
     logger.info(messages.MSG_RUNNING_GPG)
@@ -299,11 +319,15 @@ def do_split(conn: Connector, remote_path: str, size_mb: int) -> List[str]:
         parent, base = os.path.dirname(remote_path), os.path.basename(parts_prefix)
         for f in os.listdir(parent):
             if f.startswith(base): parts.append(os.path.join(parent, f))
-    else: parts = [parts_prefix + "00", parts_prefix + "01"]
+    else:
+        # For Linux/SSH, dynamically find all parts using ls
+        res = conn.run_cmd(f"ls -1 {shlex.quote(parts_prefix)}*")
+        for line in res.stdout.splitlines():
+            if line.strip(): parts.append(line.strip())
     return sorted(parts)
 
 def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, gpg_pubkey_path=None, backup_dir=None) -> str:
-    ts = datetime.datetime.now().strftime("%Y%M%d_%H%M%S")
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     conn = get_connector(target)
     if pre_script:
         logger.info(messages.MSG_RUNNING_PRE_SCRIPT)
