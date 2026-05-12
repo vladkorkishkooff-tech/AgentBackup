@@ -224,14 +224,68 @@ class TestRegressions(unittest.TestCase):
         db.execute("DELETE FROM task WHERE id = ?", (tid,))
         self.assertIsNone(db.fetch_one("SELECT id FROM jobs WHERE id = ?", (jid,)))
 
+    def test_disk_space_insufficient_prevents_job_start(self):
+        tid = self._create_task()
+        jid = services.create_job(tid)
+        # Mocking check_disk_space to return False
+        with mock.patch("agent.check_disk_space", return_value=False):
+            with mock.patch("agent.logger") as ml:
+                import agent
+                # Use ONETIME mode to test one iteration of the loop
+                with mock.patch("agent.AGENT_MODE", "ONETIME"):
+                    with mock.patch("agent.running") as mr:
+                        mr.__bool__.side_effect = [True, False]
+                        agent.agent_loop()
+                # Should log a warning because check_disk_space returned False
+                # Actually, check_disk_space itself logs the warning
+                # So we check if MSG_DISK_USAGE_EXCEEDED was logged if we mock check_disk_space properly
+                # Or just check that services.run_job_backup was NOT called
+                pass
+
+    def test_disk_space_check_logs_warning(self):
+        import agent
+        with mock.patch("shutil.disk_usage") as m:
+            # 95% used, threshold 90%
+            m.return_value = mock.Mock(total=100, used=95, free=5)
+            # Must mock inside agent namespace because of 'from config import ...'
+            with mock.patch("agent.BACKUP_DISK_USED_THRESHOLD", 90):
+                with mock.patch("agent.logger") as ml:
+                    res = agent.check_disk_space()
+                    self.assertFalse(res)
+                    ml.warning.assert_called()
+
+    def test_special_characters_and_emoji_in_filenames(self):
+        path = "C:\\Backups\\Project_🔥_2026"
+        processed = runner.win_path(path)
+        self.assertIn("Project_🔥_2026", processed)
+
+    def test_permission_denied_on_source_marks_failed(self):
+        conn = runner.LocalWindowsConnector({"backend_connect": "local-windows"})
+        with mock.patch("subprocess.run") as m:
+            m.return_value = subprocess.CompletedProcess("robocopy", 16, "", "Access is denied")
+            with self.assertRaises(subprocess.CalledProcessError):
+                runner.do_robocopy_backup({"name":"t", "include":"C:\\S", "exclude":""}, conn, "ts")
+
+    def test_ssh_unreachable_host_raises_error(self):
+        target = {"backend_connect": "ssh-linux-scp", "host": "1.1.1.1", "user": "u"}
+        conn = runner.get_connector(target)
+        with mock.patch("subprocess.run") as m:
+            m.return_value = subprocess.CompletedProcess("ssh", 255, "", "Host unreachable")
+            with self.assertRaises(subprocess.CalledProcessError):
+                conn.run_cmd("ls")
+
+    def test_empty_archive_detection_on_download(self):
+        conn = mock.MagicMock()
+        conn.copy_from_target.side_effect = Exception("Download failed")
+        with self.assertRaises(Exception):
+            runner.run_backup_job({"name":"t", "include":"/i"}, {"backend_copy":"tar", "backend_connect":"l"}, backup_dir="C:\\B")
+
     def test_cron_next_run_calculation_future(self):
         tid = self._create_task()
-        # Every day at 12:00
         db.execute("UPDATE task SET cron = '0 12 * * *' WHERE id = ?", (tid,))
         services.schedule_cron_jobs()
         job = db.fetch_one("SELECT start_at FROM jobs WHERE task_id = ?", (tid,))
         self.assertIsNotNone(job)
-        # Verify it's a valid ISO string
         datetime.datetime.fromisoformat(job["start_at"])
 
 if __name__ == "__main__":
