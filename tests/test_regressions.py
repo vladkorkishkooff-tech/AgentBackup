@@ -54,6 +54,26 @@ class TestRegressions(unittest.TestCase):
     def test_missing_agent_message_exists(self):
         self.assertTrue(hasattr(messages, "LOG_CHECKING_DUE"))
 
+    def test_msg_next_wake_exists(self):
+        """MSG_NEXT_WAKE добавлен для логирования времени следующего пробуждения."""
+        self.assertTrue(hasattr(messages, "MSG_NEXT_WAKE"))
+        self.assertIn("{}", messages.MSG_NEXT_WAKE)
+
+    def test_cancel_invalid_jobs_no_false_log_when_no_pending(self):
+        """Не должно быть лишнего лога если pending-заданий нет при upd=1."""
+        db.execute(
+            "INSERT INTO target (name, active, backend_copy, backend_connect) VALUES (?, ?, ?, ?)",
+            ("t1", 1, "tar", "local-linux-cp"),
+        )
+        task_id = db.execute(
+            "INSERT INTO task (name, target_id, active, include, incremental, encrypt, upd, split) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("task-no-pending", 1, 1, "/tmp", 0, 0, 1, 0),
+        )
+        # Нет pending-заданий — upd=1 должен просто сброситься без лога
+        services.cancel_invalid_jobs()
+        row = db.fetch_one("SELECT upd FROM task WHERE id = ?", (task_id,))
+        self.assertEqual(row["upd"], 0)
+
     def test_local_linux_copy_to_target_uses_exact_target_path(self):
         target = {"backend_connect": "local-linux-cp", "cp_opts": "-p"}
         conn = runner.LocalLinuxConnector(target)

@@ -227,10 +227,16 @@ def cancel_invalid_jobs():
     # 2. Cancel pending jobs if task was updated (upd = 1)
     upd_tasks = fetch_all("SELECT id FROM task WHERE upd = 1")
     for t in upd_tasks:
+        # Check if there are actually pending jobs before logging
+        pending_jobs = fetch_all(
+            "SELECT id FROM jobs WHERE task_id = ? AND status = ?",
+            (t['id'], messages.STATUS_PENDING)
+        )
         execute("UPDATE jobs SET status = ?, end_at = ? WHERE task_id = ? AND status = ?", 
                 (messages.STATUS_CANCELLED, now.isoformat(), t['id'], messages.STATUS_PENDING))
         execute("UPDATE task SET upd = 0 WHERE id = ?", (t['id'],))
-        logger.info(messages.MSG_TASK_UPDATED_CANCELLED.format(t["id"]))
+        if pending_jobs:
+            logger.info(messages.MSG_TASK_UPDATED_CANCELLED.format(t["id"]))
 
 def get_due_pending_job(now_dt=None):
     now_dt = now_dt or datetime.datetime.now(datetime.timezone.utc)

@@ -22,6 +22,7 @@ MSG_TASK_UPDATED_CANCELLED = "Pending-задания конфигурации {}
 MSG_CRON_SCHEDULED = "Создано cron-задание для конфигурации {} на {} UTC."
 MSG_CRON_FAILED = "Не удалось запланировать cron для конфигурации {}: {}"
 MSG_NO_DUE_JOB = "Нет pending-заданий, срок которых наступил."
+MSG_NEXT_WAKE = "Следующая проверка запланирована на: {}"
 MSG_ROBOCOPY_FAILED = "Robocopy завершился ошибкой. Код возврата: {}"
 MSG_SCRIPT_NOT_FOUND = "Скрипт с id={} не найден или файл отсутствует: {}"
 

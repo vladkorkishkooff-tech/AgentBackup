@@ -32,15 +32,15 @@ class Connector:
         return "/var/tmp"
     
     def execute_script(self, script_content: str, script_name: str, is_windows: bool, ts: str):
+        import tempfile as _tmpmod
         safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in script_name)
+        local_tmp_dir = _tmpmod.gettempdir()
         if is_windows:
             remote_script_path = f"{self.get_tmp_dir()}\\{ts}_{safe_name}.bat"
-            local_tmp = f"/tmp/local_custom_script_{ts}.bat"
+            local_tmp = os.path.join(local_tmp_dir, f"local_custom_script_{ts}.bat")
         else:
             remote_script_path = f"{self.get_tmp_dir()}/{ts}_{safe_name}.sh"
-            local_tmp = f"/tmp/local_custom_script_{ts}.sh"
-
-        os.makedirs("/tmp", exist_ok=True)
+            local_tmp = os.path.join(local_tmp_dir, f"local_custom_script_{ts}.sh")
         with open(local_tmp, "w", encoding="utf-8", newline='\n') as f:
             f.write(script_content)
 
@@ -347,7 +347,7 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
         xd_part = "/XD " + " ".join(f'"{x}"' for x in excludes)
         
     robo_opts = conn.target.get("robocopy_opts") or ""
-    robo_cmd = f'robocopy "{src_dir}" "{out_dir}" *.* {xd_part} /R:3 /W:2 {robo_opts}'
+    robo_cmd = f'robocopy "{src_dir}" "{out_dir}" *.* /E {xd_part} /R:3 /W:2 {robo_opts}'
     logger.info(messages.MSG_RUNNING_ROBOCOPY.format(robo_cmd))
     robo_res = conn.run_cmd(robo_cmd, check=False) # Robocopy returns non-zero on success often
     if robo_res.returncode > 7:
@@ -390,13 +390,14 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey
     logger.info(messages.MSG_RUNNING_GPG)
     if is_windows:
         # Use temp GNUPGHOME to not touch user keyring
+        # Note: del of pubkey is done via separate run_cmd after script execution
+        # because cmd.exe /c cannot reliably run multi-line scripts inline
         script = f"""
 set "GNUPGHOME=%TEMP%\\gnupg_tmp_{ts}"
 if not exist "%GNUPGHOME%" mkdir "%GNUPGHOME%"
 gpg --batch --import "{remote_pubkey_tmp}"
 for /f "tokens=10 delims=:" %%a in ('gpg --batch --with-colons --list-keys ^| findstr /C:"fpr"') do set FP=%%a
 gpg --batch --yes --trust-model always --output "{remote_gpg_path}" --encrypt --recipient %FP% "{remote_tar_path}"
-del /Q "{remote_pubkey_tmp}"
 rmdir /S /Q "%GNUPGHOME%"
 echo {remote_gpg_path}
 """
@@ -415,6 +416,10 @@ echo {shlex.quote(remote_gpg_path)}
 """
 
     cp = conn.run_cmd(script)
+    # On Windows, explicitly delete the pubkey after the script runs
+    # (inline multi-line cmd.exe scripts may not execute all lines reliably)
+    if is_windows and task["encrypt"]:
+        conn.run_cmd(f'del /Q "{remote_pubkey_tmp}"', check=False)
     lines = [l for l in (cp.stdout or "").strip().splitlines() if l.strip()]
     return lines[-1] if lines else remote_gpg_path
 

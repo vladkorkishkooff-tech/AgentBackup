@@ -151,6 +151,8 @@ def agent_loop():
             break
             
         # Sleep for interval, responding to signals
+        next_wake = datetime.datetime.now() + datetime.timedelta(seconds=AGENT_POLL_INTERVAL_SECONDS)
+        logger.info(messages.MSG_NEXT_WAKE.format(next_wake.strftime("%Y-%m-%d %H:%M:%S")))
         for _ in range(AGENT_POLL_INTERVAL_SECONDS):
             if not running:
                 break

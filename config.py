@@ -32,7 +32,7 @@ def setup_logging(name: str, log_file: str):
     # File handler
     log_dir = BASE_DIR / "logs"
     log_dir.mkdir(exist_ok=True)
-    fh = logging.FileHandler(log_dir / log_file)
+    fh = logging.FileHandler(log_dir / log_file, encoding="utf-8")
     fh.setFormatter(formatter)
     logger.addHandler(fh)
     
