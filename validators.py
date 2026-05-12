@@ -73,7 +73,7 @@ def validate_task(data: dict, target_row: dict | None = None):
 
     target = target_row
     if target:
-        if target.get("backend_copy") == "robocopy-tar":
+        if target["backend_copy"] == "robocopy-tar":
             inc = data.get("include") or ""
             exc = data.get("exclude") or ""
             if ";" in inc:
@@ -82,7 +82,7 @@ def validate_task(data: dict, target_row: dict | None = None):
             if ";" in exc:
                 errors.append("Для robocopy-tar в exclude допускается только один путь.")
 
-        if target.get("backend_connect") == "local-windows" and data.get("incremental"):
+        if target["backend_connect"] == "local-windows" and data.get("incremental"):
             errors.append("Инкрементное резервное копирование (incremental) не работает с local-windows.")
 
     if data.get("encrypt"):

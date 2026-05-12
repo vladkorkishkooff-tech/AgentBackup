@@ -180,6 +180,8 @@ def list_current_jobs(show_all=False):
     if show_all:
         return fetch_all("SELECT j.*, COALESCE(t.name, '<нет конфигурации>') as task_name FROM jobs j LEFT JOIN task t ON j.task_id = t.id ORDER BY j.id DESC")
     
+    # ТЗ: Показать задания только которые удовлетворяют условию: 
+    # end_at не старше 60 минут ИЛИ статус pending ИЛИ статус processing
     cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=60)
     rows = fetch_all("""
     SELECT j.*, COALESCE(t.name, '<нет конфигурации>') as task_name
@@ -188,12 +190,16 @@ def list_current_jobs(show_all=False):
     """)
     filtered = []
     for row in rows:
-        if row["status"] in (messages.STATUS_PENDING, messages.STATUS_PROCESSING):
+        status = row["status"]
+        if status in (messages.STATUS_PENDING, messages.STATUS_PROCESSING):
             filtered.append(row)
             continue
-        end_at = parse_db_time_utc(row["end_at"])
-        if end_at and end_at > cutoff:
-            filtered.append(row)
+            
+        # Для завершенных проверяем время окончания
+        if row["end_at"]:
+            end_at = parse_db_time_utc(row["end_at"])
+            if end_at and end_at > cutoff:
+                filtered.append(row)
     return filtered
 
 def create_job(task_id: int, start_at_dt=None):

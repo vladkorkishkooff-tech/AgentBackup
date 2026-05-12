@@ -1,11 +1,40 @@
-db/
-logs/
-keys/
-ssh-keys/
-backup/
-scripts/
+# Python
+*.pyc
 __pycache__/
 .pytest_cache/
-*.qcow2
-*.zip
+.coverage
 .env
+.venv/
+env/
+venv/
+
+# DB
+db.db
+
+# Large files
+*.qcow2
+*.iso
+*.img
+*.vmdk
+
+# Temporary / Output
+*.log
+remote-temp/
+backup_storage/
+tmp*/
+*.tar.gz
+*.gpg
+*.part*
+*.snar
+*_inc_count
+
+# Documentation
+!requirements.txt
+!README.md
+!help.md
+
+# Ignore all text files by default, except essential ones
+*.txt
+!requirements.txt
+!README.txt
+!help.txt

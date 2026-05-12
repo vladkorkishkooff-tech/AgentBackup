@@ -33,6 +33,7 @@ def check_disk_space():
         return False
     return True
 
+
 def process_job(job):
     services.run_job_backup(dict(job))
 
@@ -56,7 +57,10 @@ def agent_loop():
 
             if due_job_row:
                 due_job = dict(due_job_row)
-                process_job(due_job)
+                try:
+                    process_job(due_job)
+                except Exception as e:
+                    logger.error("Критическая ошибка при обработке задания %s: %s", due_job.get("id"), e, exc_info=True)
                 if AGENT_MODE != "ONETIME":
                     logger.info(
                         "Сразу следующая проверка pending (без ожидания интервала). "
