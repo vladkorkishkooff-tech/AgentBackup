@@ -4,7 +4,7 @@ import db
 import services
 import validators
 import messages
-from messages import MESSAGES
+from messages import MESSAGES, LABELS
 from config import DEFAULT_BACKUP_DIR, setup_logging
 import datetime
 

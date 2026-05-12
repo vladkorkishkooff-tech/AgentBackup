@@ -286,7 +286,9 @@ def do_split(conn: Connector, remote_path: str, size_mb: int) -> List[str]:
     bytes_count = size_mb * 1000000
     parts_prefix = remote_path + ".part"
     if is_windows:
-        script = f'$size = {bytes_count}\n$in = [System.IO.File]::OpenRead("{win_path(remote_path).replace("\\", "\\\\")}")\n$buffer = New-Object byte[] $size\n$count = 0\nwhile (($read = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {{\n    $partPath = "{win_path(parts_prefix).replace("\\", "\\\\")}" + $count.ToString("000")\n    $out = [System.IO.File]::Create($partPath)\n    $out.Write($buffer, 0, $read)\n    $out.Close()\n    $count++\n}}\n$in.Close()'
+        win_remote = win_path(remote_path).replace("\\", "\\\\")
+        win_parts = win_path(parts_prefix).replace("\\", "\\\\")
+        script = f'$size = {bytes_count}\n$in = [System.IO.File]::OpenRead("{win_remote}")\n$buffer = New-Object byte[] $size\n$count = 0\nwhile (($read = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {{\n    $partPath = "{win_parts}" + $count.ToString("000")\n    $out = [System.IO.File]::Create($partPath)\n    $out.Write($buffer, 0, $read)\n    $out.Close()\n    $count++\n}}\n$in.Close()'
         conn.run_cmd(f"powershell -Command {shlex.quote(script)}")
         conn.run_cmd(f'del /Q "{win_path(remote_path)}"')
     else:
