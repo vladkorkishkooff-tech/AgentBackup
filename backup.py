@@ -21,7 +21,7 @@ def print_hint(text):
 
 def print_table(headers, rows):
     if not rows:
-        print("Нет данных.")
+        print(MESSAGES["no_data"])
         return
     
     col_widths = [len(str(h)) for h in headers]
@@ -78,17 +78,17 @@ def main_menu():
 def keys_menu():
     while True:
         clear_screen()
-        print("=== Ключи SSH ===")
+        print(LABELS["keys"]["title"])
         keys = services.list_ssh_keys()
-        headers = ["id", "Имя", "Описание", "Путь"]
+        headers = LABELS["keys"]["headers"]
         rows = [[k["id"], k["name"], k["description"], k["path"]] for k in keys]
         print_table(headers, rows)
         
-        print("\nОпции:")
+        print(MESSAGES["options"])
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
-        print("3. Добавить ключ")
-        print("4. Удалить ключ")
+        print(LABELS["keys"]["add"])
+        print(LABELS["keys"]["delete"])
         
         choice = input("> ").strip()
         if choice == "1":
@@ -96,15 +96,13 @@ def keys_menu():
         elif choice == "2":
             break
         elif choice == "3":
-            name = input("Имя ключа (уникальное): ").strip()
-            desc = input("Описание: ").strip()
-            path = input("Путь к ключу: ").strip()
+            name = input(f"{LABELS['keys']['fields']['name']}: ").strip()
+            desc = input(f"{LABELS['keys']['fields']['description']}: ").strip()
+            path = input(f"{LABELS['keys']['fields']['path']}: ").strip()
             data_val = {"name": name, "path": path}
             errors = validators.validate_ssh_key(data_val)
-            if not os.path.exists(path):
-                errors.append(f"Файл ключа не найден по указанному пути: {path}")
             if errors:
-                for e in errors: print(f"Ошибка: {e}")
+                for e in errors: print(MESSAGES["error"].format(e))
                 wait_enter()
                 continue
             
@@ -112,35 +110,35 @@ def keys_menu():
             try:
                 key_id = services.create_ssh_key(name, desc, path)
                 logger.info("Через интерфейс добавлен SSH-ключ: id=%s name=%s", key_id, name)
-                print("Ключ добавлен.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
         elif choice == "4":
             try:
-                key_id = int(input("Введите id ключа для удаления: ").strip())
+                key_id = int(input(MESSAGES["confirm_delete"]).strip())
                 services.delete_ssh_key(key_id)
                 logger.info("Через интерфейс удален SSH-ключ: id=%s", key_id)
-                print("Ключ удален.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
 
 # --- Раздел: Скрипты ---
 def scripts_menu():
     while True:
         clear_screen()
-        print("=== Скрипты ===")
+        print(LABELS["scripts"]["title"])
         scripts = services.list_scripts()
-        headers = ["id", "Имя", "Описание", "Путь"]
+        headers = LABELS["scripts"]["headers"]
         rows = [[s["id"], s["name"], s["description"], s["path"]] for s in scripts]
         print_table(headers, rows)
         
-        print("\nОпции:")
+        print(MESSAGES["options"])
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
-        print("3. Добавить скрипт")
-        print("4. Удалить скрипт")
+        print(LABELS["scripts"]["add"])
+        print(LABELS["scripts"]["delete"])
         
         choice = input("> ").strip()
         if choice == "1":
@@ -148,43 +146,40 @@ def scripts_menu():
         elif choice == "2":
             break
         elif choice == "3":
-            name = input("Имя скрипта (уникальное): ").strip()
-            desc = input("Описание: ").strip()
-            path = input("Путь к скрипту: ").strip()
+            name = input(f"{LABELS['scripts']['fields']['name']}: ").strip()
+            desc = input(f"{LABELS['scripts']['fields']['description']}: ").strip()
+            path = input(f"{LABELS['scripts']['fields']['path']}: ").strip()
             data_val = {"name": name, "path": path}
             errors = validators.validate_script(data_val)
-            if not os.path.exists(path):
-                errors.append(f"Скрипт не найден по указанному пути: {path}")
             if errors:
-                for e in errors: print(f"Ошибка: {e}")
+                for e in errors: print(MESSAGES["error"].format(e))
                 wait_enter()
                 continue
                 
             try:
                 script_id = services.create_script(name, desc, path)
                 logger.info("Через интерфейс добавлен скрипт: id=%s name=%s", script_id, name)
-                print("Скрипт добавлен.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
         elif choice == "4":
-            print("Удаление скрипта только удалит запись из базы данных, сам файл затронут не будет.")
             try:
-                script_id = int(input("Введите id скрипта для удаления: ").strip())
+                script_id = int(input(MESSAGES["confirm_delete"]).strip())
                 services.delete_script(script_id)
                 logger.info("Через интерфейс удален скрипт: id=%s", script_id)
-                print("Скрипт удален.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
 
 # --- Раздел: Хосты ---
 def hosts_menu():
     while True:
         clear_screen()
-        print("=== Хосты ===")
+        print(LABELS["hosts"]["title"])
         targets = services.list_targets()
-        headers = ["id", "Имя", "Описание", "Хост", "Юзер", "Порт", "SSH-ключ", "Активно", "Бекенд_коп", "Бекенд_подкл", "SSH опции", "rsync опции", "SFTP опции", "SCP опции", "cp опции", "robocopy опции", "Конфигураций"]
+        headers = LABELS["hosts"]["headers"]
         rows = []
         for t in targets:
             key_name = ""
@@ -193,16 +188,16 @@ def hosts_menu():
                 if k:
                     key_name = k["name"]
             rows.append([t["id"], t["name"], t["description"], t["host"], t["user"], t["port"], key_name, 
-                         "Да" if t["active"] else "Нет", t["backend_copy"], t["backend_connect"], 
+                         MESSAGES["yes"] if t["active"] else MESSAGES["no"], t["backend_copy"], t["backend_connect"], 
                          t["ssh_opts"], t["rsync_opts"], t["sftp_opts"], t["scp_opts"], t["cp_opts"], t["robocopy_opts"], t["config_count"]])
         print_table(headers, rows)
         
-        print("\nОпции:")
+        print(MESSAGES["options"])
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
-        print("3. Добавить хост")
-        print("4. Редактировать хост")
-        print("5. Удалить хост")
+        print(LABELS["hosts"]["add"])
+        print(LABELS["hosts"]["edit"])
+        print(LABELS["hosts"]["delete"])
         
         choice = input("> ").strip()
         if choice == "1":
@@ -215,47 +210,48 @@ def hosts_menu():
             edit_host()
         elif choice == "5":
             try:
-                t_id = int(input("Введите id хоста для удаления: ").strip())
+                t_id = int(input(MESSAGES["confirm_delete"]).strip())
                 services.delete_target(t_id)
                 logger.info("Через интерфейс удален хост: id=%s", t_id)
-                print("Хост удален.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
 
 def fill_backend_options(data):
     for key in ("ssh_opts", "rsync_opts", "sftp_opts", "scp_opts", "cp_opts", "robocopy_opts"):
         data[key] = ""
 
-    backend_connect = data["backend_connect"]
-    if backend_connect.startswith("ssh-linux-"):
-        data["ssh_opts"] = input("Доп. опции SSH: ").strip()
+    bcon = data["backend_connect"]
+    bcopy = data["backend_copy"]
 
-    if backend_connect in ("local-linux-rsync", "ssh-linux-rsync"):
-        data["rsync_opts"] = input("Доп. опции rsync: ").strip()
-    elif backend_connect == "ssh-linux-sftp":
-        data["sftp_opts"] = input("Доп. опции sftp: ").strip()
-    elif backend_connect == "ssh-linux-scp":
-        data["scp_opts"] = input("Доп. опции scp: ").strip()
-    elif backend_connect == "local-linux-cp":
-        data["cp_opts"] = input("Доп. опции cp: ").strip()
+    if bcon.startswith("ssh-linux-"):
+        data["ssh_opts"] = input(f"{LABELS['hosts']['fields']['ssh_opts']}: ").strip()
 
-    if data["backend_copy"] == "robocopy-tar":
-        data["robocopy_opts"] = input("Доп. опции robocopy: ").strip()
+    if bcon in ("local-linux-rsync", "ssh-linux-rsync"):
+        data["rsync_opts"] = input(f"{LABELS['hosts']['fields']['rsync_opts']}: ").strip()
+    elif bcon == "ssh-linux-sftp":
+        data["sftp_opts"] = input(f"{LABELS['hosts']['fields']['sftp_opts']}: ").strip()
+    elif bcon == "ssh-linux-scp":
+        data["scp_opts"] = input(f"{LABELS['hosts']['fields']['scp_opts']}: ").strip()
+    elif bcon == "local-linux-cp":
+        data["cp_opts"] = input(f"{LABELS['hosts']['fields']['cp_opts']}: ").strip()
+
+    if bcopy == "robocopy-tar":
+        data["robocopy_opts"] = input(f"{LABELS['hosts']['fields']['robocopy_opts']}: ").strip()
 
 def add_host():
-    print("--- Добавление хоста ---")
+    print(MESSAGES["add_title"])
     data = {}
-    data["name"] = input("Имя (уникальное): ").strip()
-    data["description"] = input("Описание: ").strip()
+    data["name"] = input(f"{LABELS['hosts']['fields']['name']}: ").strip()
+    data["description"] = input(f"{LABELS['hosts']['fields']['description']}: ").strip()
     
-    print("Бекенды копирования: tar, robocopy-tar (только для Windows)")
     print_hint(MESSAGES["backend_copy_hint"])
-    data["backend_copy"] = input("Бекенд копирования [tar]: ").strip() or "tar"
+    data["backend_copy"] = input(f"{LABELS['hosts']['fields']['backend_copy']} [tar]: ").strip() or "tar"
     
-    print("Бекенды подключения: local-windows, local-linux-cp, local-linux-rsync, ssh-linux-scp, ssh-linux-sftp, ssh-linux-rsync")
     print_hint(MESSAGES["backend_connect_hint"])
-    data["backend_connect"] = input("Бекенд подключения [ssh-linux-scp]: ").strip() or "ssh-linux-scp"
+    default_connect = "local-windows" if data["backend_copy"] == "robocopy-tar" else "ssh-linux-scp"
+    data["backend_connect"] = input(f"{LABELS['hosts']['fields']['backend_connect']} [{default_connect}]: ").strip() or default_connect
     
     if data["backend_connect"].startswith("local-"):
         data["host"] = None
@@ -263,9 +259,9 @@ def add_host():
         data["port"] = None
         data["ssh_key_id"] = None
     else:
-        data["host"] = input("Хост (ip или домен): ").strip()
-        data["user"] = input("Пользователь: ").strip()
-        port_str = input("Порт [22]: ").strip() or "22"
+        data["host"] = input(f"{LABELS['hosts']['fields']['host']}: ").strip()
+        data["user"] = input(f"{LABELS['hosts']['fields']['user']}: ").strip()
+        port_str = input(f"{LABELS['hosts']['fields']['port']} [22]: ").strip() or "22"
         data["port"] = int(port_str) if port_str.isdigit() else 22
         
         keys = services.list_ssh_keys()
@@ -273,10 +269,9 @@ def add_host():
             print("Доступные SSH ключи:")
             for k in keys:
                 print(f"{k['id']}: {k['name']}")
-            key_id_str = input("ID ключа (оставьте пустым если не нужен): ").strip()
+            key_id_str = input(f"{LABELS['hosts']['fields']['ssh_key_id']}: ").strip()
             data["ssh_key_id"] = int(key_id_str) if key_id_str.isdigit() else None
         else:
-            print("Нет доступных SSH ключей. Добавьте их в разделе 'Ключи SSH'.")
             data["ssh_key_id"] = None
             
     active_str = input("Активно? [Y/n]: ").strip().lower()
@@ -284,37 +279,33 @@ def add_host():
     
     fill_backend_options(data)
     
-    print("\nПодтверждение данных:")
-    for k, v in data.items():
-        print(f"{k}: {v}")
-        
     errors = validators.validate_target(data)
     if errors:
-        for e in errors: print(f"Ошибка валидации: {e}")
+        for e in errors: print(MESSAGES["validation_error"].format(e))
         wait_enter()
         return
     
-    confirm = input("Сохранить? [Y/n]: ").strip().lower()
+    confirm = input(MESSAGES["confirm_save"]).strip().lower()
     if confirm not in ('n', 'no', 'нет'):
         try:
             target_id = services.create_target(data)
             logger.info("Через интерфейс добавлен хост: id=%s name=%s", target_id, data["name"])
-            print("Хост успешно добавлен.")
+            print(MESSAGES["saved"])
         except Exception as e:
-            print(f"Ошибка сохранения: {e}")
+            print(MESSAGES["error"].format(e))
     else:
-        print("Отмена.")
+        print(MESSAGES["cancelled"])
     wait_enter()
 
 def edit_host():
-    print("--- Редактирование хоста ---")
-    h_id_str = input("Введите ID хоста для редактирования: ").strip()
+    print(MESSAGES["add_title"])
+    h_id_str = input(MESSAGES["id_prompt"]).strip()
     if not h_id_str.isdigit():
         return
     h_id = int(h_id_str)
     target = services.get_target(h_id)
     if not target:
-        print("Хост не найден.")
+        print(MESSAGES["no_data"])
         wait_enter()
         return
     
@@ -326,33 +317,38 @@ def edit_host():
         b_copy = data.get("backend_copy", "")
         
         fields = [
-            ("name", "Имя"), ("description", "Описание"), ("backend_copy", "Бекенд копирования"),
-            ("backend_connect", "Бекенд подключения")
+            ("name", LABELS["hosts"]["fields"]["name"]),
+            ("description", LABELS["hosts"]["fields"]["description"]),
+            ("backend_copy", LABELS["hosts"]["fields"]["backend_copy"]),
+            ("backend_connect", LABELS["hosts"]["fields"]["backend_connect"])
         ]
         
         if not b_conn.startswith("local-"):
             fields.extend([
-                ("host", "Хост"), ("user", "Юзер"), ("port", "Порт"), ("ssh_key_id", "SSH-ключ (ID)")
+                ("host", LABELS["hosts"]["fields"]["host"]),
+                ("user", LABELS["hosts"]["fields"]["user"]),
+                ("port", LABELS["hosts"]["fields"]["port"]),
+                ("ssh_key_id", LABELS["hosts"]["fields"]["ssh_key_id"])
             ])
             
-        fields.append(("active", "Активно (1/0)"))
+        fields.append(("active", LABELS["hosts"]["fields"]["active"]))
         
         if b_conn.startswith("ssh-linux-"):
-            fields.append(("ssh_opts", "SSH опции"))
+            fields.append(("ssh_opts", LABELS["hosts"]["fields"]["ssh_opts"]))
             
         if b_conn in ("local-linux-rsync", "ssh-linux-rsync"):
-            fields.append(("rsync_opts", "rsync опции"))
+            fields.append(("rsync_opts", LABELS["hosts"]["fields"]["rsync_opts"]))
         elif b_conn == "ssh-linux-sftp":
-            fields.append(("sftp_opts", "SFTP опции"))
+            fields.append(("sftp_opts", LABELS["hosts"]["fields"]["sftp_opts"]))
         elif b_conn == "ssh-linux-scp":
-            fields.append(("scp_opts", "SCP опции"))
+            fields.append(("scp_opts", LABELS["hosts"]["fields"]["scp_opts"]))
         elif b_conn == "local-linux-cp":
-            fields.append(("cp_opts", "cp опции"))
+            fields.append(("cp_opts", LABELS["hosts"]["fields"]["cp_opts"]))
             
         if b_copy == "robocopy-tar":
-            fields.append(("robocopy_opts", "robocopy опции"))
+            fields.append(("robocopy_opts", LABELS["hosts"]["fields"]["robocopy_opts"]))
 
-        print(f"=== Редактирование: {data['name']} ===")
+        print(MESSAGES["edit_title"].format(data['name']))
         for i, (key, label) in enumerate(fields, 1):
             val = data.get(key)
             if key == "ssh_key_id" and val:
@@ -362,23 +358,23 @@ def edit_host():
                 val_disp = val
             print(f"{i}. {label}: {val_disp}")
         
-        print("\nS. Сохранить")
-        print("Q. Выйти без сохранения")
+        print("\n" + MESSAGES["edit_save"])
+        print(MESSAGES["edit_exit"])
         
-        choice = input("\nВыберите поле для редактирования: ").strip().upper()
+        choice = input(MESSAGES["edit_choice"]).strip().upper()
         if choice == "S":
             errors = validators.validate_target(data)
             if errors:
-                for e in errors: print(f"Ошибка валидации: {e}")
+                for e in errors: print(MESSAGES["validation_error"].format(e))
                 wait_enter()
                 continue
                 
             try:
                 services.update_target(h_id, data)
                 logger.info("Через интерфейс обновлен хост: id=%s", h_id)
-                print("Изменения сохранены.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка сохранения: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
             break
         elif choice == "Q":
@@ -387,7 +383,7 @@ def edit_host():
             idx = int(choice) - 1
             if 0 <= idx < len(fields):
                 key, label = fields[idx]
-                new_val = input(f"Новое значение для {label}: ").strip()
+                new_val = input(MESSAGES["field_new_val"].format(label)).strip()
                 if key in ("port", "ssh_key_id", "active"):
                     data[key] = int(new_val) if new_val.isdigit() else None
                 else:
@@ -398,30 +394,21 @@ def edit_host():
                     b_conn = data.get("backend_connect", "")
                     b_copy = data.get("backend_copy", "")
                     if b_conn.startswith("local-"):
-                        data["host"] = None
-                        data["user"] = None
-                        data["port"] = None
-                        data["ssh_key_id"] = None
-                    if not b_conn.startswith("ssh-linux-"):
-                        data["ssh_opts"] = ""
-                    if b_conn not in ("local-linux-rsync", "ssh-linux-rsync"):
-                        data["rsync_opts"] = ""
-                    if b_conn != "ssh-linux-sftp":
-                        data["sftp_opts"] = ""
-                    if b_conn != "ssh-linux-scp":
-                        data["scp_opts"] = ""
-                    if b_conn != "local-linux-cp":
-                        data["cp_opts"] = ""
-                    if b_copy != "robocopy-tar":
-                        data["robocopy_opts"] = ""
+                        data["host"] = None; data["user"] = None; data["port"] = None; data["ssh_key_id"] = None
+                    if not b_conn.startswith("ssh-linux-"): data["ssh_opts"] = ""
+                    if b_conn not in ("local-linux-rsync", "ssh-linux-rsync"): data["rsync_opts"] = ""
+                    if b_conn != "ssh-linux-sftp": data["sftp_opts"] = ""
+                    if b_conn != "ssh-linux-scp": data["scp_opts"] = ""
+                    if b_conn != "local-linux-cp": data["cp_opts"] = ""
+                    if b_copy != "robocopy-tar": data["robocopy_opts"] = ""
 
 # --- Раздел: Конфигурации задач ---
 def tasks_menu():
     while True:
         clear_screen()
-        print("=== Конфигурации задач ===")
+        print(LABELS["tasks"]["title"])
         tasks = services.list_tasks()
-        headers = ["id", "Имя", "Описание", "Объект", "Активно", "Пре-скрипт", "Пост-скрипт", "cron", "include", "exclude", "Инкремент", "Количество инкрементов", "Шифровать", "GPG-ключ", "Директория для бекапа", "Разделять", "Размер архива, МБ"]
+        headers = LABELS["tasks"]["headers"]
         rows = []
         for t in tasks:
             tgt = services.get_target(t["target_id"])
@@ -438,20 +425,20 @@ def tasks_menu():
                 post_name = scr["name"] if scr else ""
                 
             rows.append([
-                t["id"], t["name"], t["description"], tgt_name, "Да" if t["active"] else "Нет",
+                t["id"], t["name"], t["description"], tgt_name, MESSAGES["yes"] if t["active"] else MESSAGES["no"],
                 pre_name, post_name, t["cron"] or "", t["include"], t["exclude"],
-                "Да" if t["incremental"] else "Нет", t["inc_count"],
-                "Да" if t["encrypt"] else "Нет", t["gpg_key"], t["backup_dir"],
-                "Да" if t["split"] else "Нет", t["split_size_mb10"] or ""
+                MESSAGES["yes"] if t["incremental"] else MESSAGES["no"], t["inc_count"],
+                MESSAGES["yes"] if t["encrypt"] else MESSAGES["no"], t["gpg_key"], t["backup_dir"],
+                MESSAGES["yes"] if t["split"] else MESSAGES["no"], t["split_size_mb10"] or ""
             ])
         print_table(headers, rows)
         
-        print("\nОпции:")
+        print(MESSAGES["options"])
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
-        print("3. Добавить конфигурацию")
-        print("4. Редактировать конфигурацию")
-        print("5. Удалить конфигурацию")
+        print(LABELS["tasks"]["add"])
+        print(LABELS["tasks"]["edit"])
+        print(LABELS["tasks"]["delete"])
         
         choice = input("> ").strip()
         if choice == "1":
@@ -464,23 +451,23 @@ def tasks_menu():
             edit_task()
         elif choice == "5":
             try:
-                t_id = int(input("Введите id задачи для удаления: ").strip())
+                t_id = int(input(MESSAGES["confirm_delete"]).strip())
                 services.delete_task(t_id)
                 logger.info("Через интерфейс удалена конфигурация: id=%s", t_id)
-                print("Конфигурация удалена.")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
 
 def add_task():
-    print("--- Добавление конфигурации ---")
+    print(MESSAGES["add_title"])
     data = {}
-    data["name"] = input("Имя (уникальное): ").strip()
-    data["description"] = input("Описание: ").strip()
+    data["name"] = input(f"{LABELS['tasks']['fields']['name']}: ").strip()
+    data["description"] = input(f"{LABELS['tasks']['fields']['description']}: ").strip()
     
     targets = services.list_targets()
     if not targets:
-        print("Нет доступных хостов. Добавьте хост сначала.")
+        print(MESSAGES["no_data"])
         wait_enter()
         return
     
@@ -488,7 +475,7 @@ def add_task():
     for t in targets:
         print(f"{t['id']}: {t['name']}")
     while True:
-        target_str = input("ID хоста: ").strip()
+        target_str = input(f"{LABELS['tasks']['fields']['target_id']}: ").strip()
         if target_str.isdigit():
             data["target_id"] = int(target_str)
             break
@@ -499,126 +486,121 @@ def add_task():
     scripts = services.list_scripts()
     if scripts:
         print("Доступные скрипты:")
-        for s in scripts:
-            print(f"{s['id']}: {s['name']}")
-        pre_id = input("ID Пре-скрипта (пусто если нет): ").strip()
+        for s in scripts: print(f"{s['id']}: {s['name']}")
+        pre_id = input(f"{LABELS['tasks']['fields']['pre_script_id']} (пусто если нет): ").strip()
         data["pre_script_id"] = int(pre_id) if pre_id.isdigit() else None
-        post_id = input("ID Пост-скрипта (пусто если нет): ").strip()
+        post_id = input(f"{LABELS['tasks']['fields']['post_script_id']} (пусто если нет): ").strip()
         data["post_script_id"] = int(post_id) if post_id.isdigit() else None
     else:
         data["pre_script_id"] = None
         data["post_script_id"] = None
         
-    cron_str = input("cron-выражение (пусто если нет): ").strip()
-    if cron_str and not validators.validate_cron(cron_str):
-        print("Невалидное cron-выражение. Оставлено пустым.")
-        cron_str = ""
-    data["cron"] = cron_str
-    
-    data["include"] = input("Include (пути через ;): ").strip()
-    data["exclude"] = input("Exclude (пути через ;): ").strip()
+    data["cron"] = input(f"{LABELS['tasks']['fields']['cron']} (пусто если нет): ").strip()
+    data["include"] = input(f"{LABELS['tasks']['fields']['include']}: ").strip()
+    data["exclude"] = input(f"{LABELS['tasks']['fields']['exclude']}: ").strip()
     
     inc_str = input("Инкремент? [y/N]: ").strip().lower()
     data["incremental"] = inc_str in ('y', 'yes', 'да')
     if data["incremental"]:
-        data["inc_count"] = int(input("Количество инкрементов [5]: ").strip() or "5")
+        data["inc_count"] = int(input(f"{LABELS['tasks']['fields']['inc_count']} [5]: ").strip() or "5")
     else:
         data["inc_count"] = None
         
     enc_str = input("Шифровать? [y/N]: ").strip().lower()
     data["encrypt"] = enc_str in ('y', 'yes', 'да')
     if data["encrypt"]:
-        data["gpg_key"] = input("Путь к GPG ключу: ").strip()
+        data["gpg_key"] = input(f"{LABELS['tasks']['fields']['gpg_key']}: ").strip()
     else:
         data["gpg_key"] = None
         
-    data["backup_dir"] = input("Директория бекапа (пусто - по умолчанию): ").strip()
+    data["backup_dir"] = input(f"{LABELS['tasks']['fields']['backup_dir']} (пусто - дефолт): ").strip()
     
     split_str = input("Разделять архив? [y/N]: ").strip().lower()
     data["split"] = split_str in ('y', 'yes', 'да')
     if data["split"]:
-        data["split_size_mb10"] = int(input("Макс размер (МБ) [1000]: ").strip() or "1000")
+        data["split_size_mb10"] = int(input(f"{LABELS['tasks']['fields']['split_size_mb10']} [1000]: ").strip() or "1000")
     else:
         data["split_size_mb10"] = None
         
-    print("\nПодтверждение данных:")
-    for k, v in data.items():
-        print(f"{k}: {v}")
-        
-    errors = validators.validate_task(data)
+    errors = validators.validate_task(data, services.get_target(data["target_id"]) if data.get("target_id") else None)
     if errors:
-        for e in errors: print(f"Ошибка валидации: {e}")
+        for e in errors: print(MESSAGES["validation_error"].format(e))
         wait_enter()
         return
     
-    confirm = input("Сохранить? [Y/n]: ").strip().lower()
+    confirm = input(MESSAGES["confirm_save"]).strip().lower()
     if confirm not in ('n', 'no', 'нет'):
         try:
             services.create_task(data)
             logger.info("Через интерфейс добавлена конфигурация: name=%s", data["name"])
-            print("Конфигурация успешно добавлена.")
+            print(MESSAGES["saved"])
         except Exception as e:
-            print(f"Ошибка сохранения: {e}")
+            print(MESSAGES["error"].format(e))
     else:
-        print("Отмена.")
+        print(MESSAGES["cancelled"])
     wait_enter()
 
 def edit_task():
-    print("--- Редактирование конфигурации ---")
-    t_id_str = input("Введите ID задачи для редактирования: ").strip()
+    print(MESSAGES["add_title"])
+    t_id_str = input(MESSAGES["id_prompt"]).strip()
     if not t_id_str.isdigit():
         return
     t_id = int(t_id_str)
     task = services.get_task(t_id)
     if not task:
-        print("Конфигурация не найдена.")
+        print(MESSAGES["no_data"])
         wait_enter()
         return
     
     data = dict(task)
     fields = [
-        ("name", "Имя"), ("description", "Описание"), ("target_id", "Объект (ID)"),
-        ("active", "Активно (1/0)"), ("pre_script_id", "Пре-скрипт (ID)"),
-        ("post_script_id", "Пост-скрипт (ID)"), ("cron", "cron"), ("include", "include"),
-        ("exclude", "exclude"), ("incremental", "Инкремент (1/0)"),
-        ("inc_count", "Кол-во инкрементов"), ("encrypt", "Шифровать (1/0)"),
-        ("gpg_key", "GPG-ключ"), ("backup_dir", "Директория бекапа"),
-        ("split", "Разделять (1/0)"), ("split_size_mb10", "Размер (МБ)")
+        ("name", LABELS["tasks"]["fields"]["name"]),
+        ("description", LABELS["tasks"]["fields"]["description"]),
+        ("target_id", LABELS["tasks"]["fields"]["target_id"]),
+        ("active", LABELS["tasks"]["fields"]["active"]),
+        ("pre_script_id", LABELS["tasks"]["fields"]["pre_script_id"]),
+        ("post_script_id", LABELS["tasks"]["fields"]["post_script_id"]),
+        ("cron", LABELS["tasks"]["fields"]["cron"]),
+        ("include", LABELS["tasks"]["fields"]["include"]),
+        ("exclude", LABELS["tasks"]["fields"]["exclude"]),
+        ("incremental", LABELS["tasks"]["fields"]["incremental"]),
+        ("inc_count", LABELS["tasks"]["fields"]["inc_count"]),
+        ("encrypt", LABELS["tasks"]["fields"]["encrypt"]),
+        ("gpg_key", LABELS["tasks"]["fields"]["gpg_key"]),
+        ("backup_dir", LABELS["tasks"]["fields"]["backup_dir"]),
+        ("split", LABELS["tasks"]["fields"]["split"]),
+        ("split_size_mb10", LABELS["tasks"]["fields"]["split_size_mb10"])
     ]
     
     while True:
         clear_screen()
-        print(f"=== Редактирование: {data['name']} ===")
+        print(MESSAGES["edit_title"].format(data['name']))
         for i, (key, label) in enumerate(fields, 1):
             val = data.get(key)
-            # Display readable names for linked IDs
             disp = val
             if key == "target_id" and val:
-                obj = services.get_target(val)
-                disp = f"{val} ({obj['name'] if obj else '?'})"
+                obj = services.get_target(val); disp = f"{val} ({obj['name'] if obj else '?'})"
             elif key in ("pre_script_id", "post_script_id") and val:
-                scr = services.get_script(val)
-                disp = f"{val} ({scr['name'] if scr else '?'})"
-            
+                scr = services.get_script(val); disp = f"{val} ({scr['name'] if scr else '?'})"
             print(f"{i}. {label}: {disp}")
         
-        print("\nS. Сохранить")
-        print("Q. Выйти без сохранения")
+        print("\n" + MESSAGES["edit_save"])
+        print(MESSAGES["edit_exit"])
         
-        choice = input("\nВыберите поле для редактирования: ").strip().upper()
+        choice = input(MESSAGES["edit_choice"]).strip().upper()
         if choice == "S":
-            errors = validators.validate_task(data)
+            errors = validators.validate_task(data, services.get_target(data["target_id"]) if data.get("target_id") else None)
             if errors:
-                for e in errors: print(f"Ошибка валидации: {e}")
+                for e in errors: print(MESSAGES["validation_error"].format(e))
                 wait_enter()
                 continue
                 
             try:
                 services.update_task(t_id, data)
                 logger.info("Через интерфейс обновлена конфигурация: id=%s", t_id)
-                print("Изменения сохранены (поле upd установлено в 1).")
+                print(MESSAGES["saved"])
             except Exception as e:
-                print(f"Ошибка сохранения: {e}")
+                print(MESSAGES["error"].format(e))
             wait_enter()
             break
         elif choice == "Q":
@@ -627,7 +609,7 @@ def edit_task():
             idx = int(choice) - 1
             if 0 <= idx < len(fields):
                 key, label = fields[idx]
-                new_val = input(f"Новое значение для {label}: ").strip()
+                new_val = input(MESSAGES["field_new_val"].format(label)).strip()
                 if key in ("target_id", "pre_script_id", "post_script_id", "active", "incremental", "inc_count", "encrypt", "split", "split_size_mb10"):
                     data[key] = int(new_val) if new_val.isdigit() else None
                 else:
@@ -638,9 +620,9 @@ def jobs_menu():
     show_all = False
     while True:
         clear_screen()
-        print("=== Текущие задачи ===")
+        print(LABELS["jobs"]["title"])
         jobs = services.list_current_jobs(show_all)
-        headers = ["id", "Имя задачи", "Старт(Local)", "Статус", "Завершено(Local)"]
+        headers = LABELS["jobs"]["headers"]
         rows = []
         for j in jobs:
             start_l = services.parse_db_time(j["start_at"]).strftime("%Y-%m-%d %H:%M:%S") if j["start_at"] else ""
@@ -648,12 +630,12 @@ def jobs_menu():
             rows.append([j["id"], j["task_name"], start_l, j["status"], end_l])
         print_table(headers, rows)
         
-        print("\nОпции:")
+        print(MESSAGES["options"])
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
-        print("3. Показать все задания" if not show_all else "3. Скрыть старые задания")
-        print("4. Добавить разовое задание")
-        print("5. Отменить задание")
+        print(LABELS["jobs"]["hide_old"] if show_all else LABELS["jobs"]["show_all"])
+        print(LABELS["jobs"]["add"])
+        print(LABELS["jobs"]["delete"])
         
         choice = input("> ").strip()
         if choice == "1":
@@ -666,39 +648,38 @@ def jobs_menu():
             tasks = services.list_tasks()
             active_tasks = [t for t in tasks if t["active"]]
             if not active_tasks:
-                print("Нет активных конфигураций.")
+                print(MESSAGES["no_data"])
                 wait_enter()
                 continue
-            for t in active_tasks:
-                print(f"{t['id']}: {t['name']}")
-            task_id_str = input("ID конфигурации: ").strip()
+            for t in active_tasks: print(f"{t['id']}: {t['name']}")
+            task_id_str = input(f"{LABELS['tasks']['fields']['target_id']}: ").strip()
             if task_id_str.isdigit():
                 try:
                     services.create_job(int(task_id_str))
                     logger.info("Через интерфейс создано разовое задание для task_id=%s", task_id_str)
-                    print("Задание создано (pending).")
+                    print(MESSAGES["saved"])
                 except Exception as e:
-                    print(f"Ошибка: {e}")
+                    print(MESSAGES["error"].format(e))
             wait_enter()
         elif choice == "5":
-            job_id_str = input("Введите ID задания для отмены: ").strip()
+            job_id_str = input(MESSAGES["confirm_delete"]).strip()
             if job_id_str.isdigit():
                 try:
                     services.cancel_job(int(job_id_str))
                     logger.info("Через интерфейс отменено задание: id=%s", job_id_str)
-                    print("Задание отменено.")
+                    print(MESSAGES["saved"])
                 except Exception as e:
-                    print(f"Ошибка: {e}")
+                    print(MESSAGES["error"].format(e))
             wait_enter()
 
 # --- Раздел: Список копий ---
 def copies_menu():
     while True:
         clear_screen()
-        print("=== Список копий ===")
-        print(f"Директория: {DEFAULT_BACKUP_DIR}")
+        print(LABELS["copies"]["title"])
+        print(LABELS["copies"]["dir_label"].format(DEFAULT_BACKUP_DIR))
         
-        headers = ["Имя файла", "Размер (МБ)"]
+        headers = LABELS["copies"]["headers"]
         rows = []
         if os.path.exists(DEFAULT_BACKUP_DIR):
             for f in os.listdir(DEFAULT_BACKUP_DIR):
@@ -708,11 +689,11 @@ def copies_menu():
                     rows.append([f, f"{size_mb:.2f}"])
         
         if not rows:
-            print("Бэкапы не найдены.")
+            print(LABELS["copies"]["not_found"])
         else:
             print_table(headers, rows)
             
-        print("\nОпции:")
+        print(MESSAGES["options"])
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         
@@ -725,14 +706,12 @@ def copies_menu():
 # --- Раздел: Справка ---
 def help_menu():
     clear_screen()
-    print("=== Справка ===")
+    print(MESSAGES["welcome"])
     help_path = os.path.join(os.path.dirname(__file__), "help.md")
     if os.path.exists(help_path):
-        with open(help_path, "r", encoding="utf-8") as f:
-            print(f.read())
+        with open(help_path, "r", encoding="utf-8") as f: print(f.read())
     else:
-        print("Файл справки help.md не найден.")
-    print("\n")
+        print(MESSAGES["error"].format("help.md not found"))
     wait_enter()
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ def validate_target(data: dict):
             
     return errors
 
-def validate_task(data: dict):
+def validate_task(data: dict, target_row: dict | None = None):
     errors = []
     if not data.get("name"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("name"))
@@ -54,7 +54,7 @@ def validate_task(data: dict):
         errors.append(messages.ERR_FIELD_REQUIRED.format("target_id"))
     if not data.get("include"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("include"))
-        
+
     cron = data.get("cron")
     if cron:
         if len(cron.strip().split()) != 5:
@@ -63,32 +63,28 @@ def validate_task(data: dict):
             croniter(cron)
         except Exception:
             errors.append(messages.ERR_INVALID_CRON.format(cron))
-            
-    # Check encryption (Point 7)
+
     if data.get("encrypt"):
         gpg_key = data.get("gpg_key")
         if not gpg_key:
             errors.append("GPG-ключ обязателен при включенном шифровании.")
         elif not os.path.exists(gpg_key):
             errors.append(f"GPG-ключ не найден по пути: {gpg_key}")
-            
-    # Check robocopy constraint (TZ line 249)
-    # We need target info here. If it's robocopy-tar, include/exclude must have only one item.
-    import db
-    target = db.fetch_one("SELECT backend_copy, backend_connect FROM target WHERE id = ?", (data.get("target_id"),))
+
+    target = target_row
     if target:
-        if target["backend_copy"] == "robocopy-tar":
+        if target.get("backend_copy") == "robocopy-tar":
             inc = data.get("include") or ""
             exc = data.get("exclude") or ""
             if ";" in inc:
                 errors.append("Для robocopy-tar в include допускается только один путь.")
-                
+
             if ";" in exc:
                 errors.append("Для robocopy-tar в exclude допускается только один путь.")
-                
-        if target["backend_connect"] == "local-windows" and data.get("incremental"):
+
+        if target.get("backend_connect") == "local-windows" and data.get("incremental"):
             errors.append("Инкрементное резервное копирование (incremental) не работает с local-windows.")
-            
+
     if data.get("encrypt"):
         gpg = data.get("gpg_key")
         if not gpg or not str(gpg).strip():

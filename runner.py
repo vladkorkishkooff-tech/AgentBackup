@@ -8,7 +8,6 @@ import traceback
 from typing import Dict, List, Optional, Tuple
 
 import messages
-import db
 
 logger = logging.getLogger("agent.runner")
 
@@ -31,33 +30,31 @@ class Connector:
     def get_tmp_dir(self) -> str: 
         return "/var/tmp"
     
-    def execute_script(self, script_content: str, script_name: str, is_windows: bool, ts: str):
-        import tempfile as _tmpmod
-        safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in script_name)
-        local_tmp_dir = _tmpmod.gettempdir()
+    def execute_script(self, script_path: str, script_display_name: str, task_name: str, is_windows: bool, ts: str):
+        """Копирует файл скрипта с диска агента на целевой хост и выполняет (имя на стороне цели: ts + task)."""
+        if not script_path or not os.path.isfile(script_path):
+            raise FileNotFoundError(f"Скрипт не найден: {script_path}")
+        safe_task = "".join(c if c.isalnum() else "_" for c in task_name)
+        _, ext = os.path.splitext(script_path)
+        if not ext:
+            ext = ".bat" if is_windows else ".sh"
         if is_windows:
-            remote_script_path = f"{self.get_tmp_dir()}\\{ts}_{safe_name}.bat"
-            local_tmp = os.path.join(local_tmp_dir, f"local_custom_script_{ts}.bat")
+            remote_script_path = f"{self.get_tmp_dir()}\\{ts}_{safe_task}{ext}"
         else:
-            remote_script_path = f"{self.get_tmp_dir()}/{ts}_{safe_name}.sh"
-            local_tmp = os.path.join(local_tmp_dir, f"local_custom_script_{ts}.sh")
-        with open(local_tmp, "w", encoding="utf-8", newline='\n') as f:
-            f.write(script_content)
+            remote_script_path = f"{self.get_tmp_dir()}/{ts}_{safe_task}{ext}"
 
         execution_error = None
         try:
-            self.copy_to_target(local_tmp, remote_script_path)
+            self.copy_to_target(script_path, remote_script_path)
             if is_windows:
                 self.run_cmd(f'icacls "{remote_script_path}" /grant "%USERNAME%:RX"')
-                self.run_cmd(f'"{remote_script_path}"')
+                self.run_cmd(f'cmd.exe /c "{remote_script_path}"')
             else:
                 self.run_cmd(f"chmod +x {shlex.quote(remote_script_path)} && {shlex.quote(remote_script_path)}")
         except Exception as exc:
             execution_error = exc
             raise
         finally:
-            if os.path.exists(local_tmp):
-                os.remove(local_tmp)
             cleanup_check = execution_error is None
             if is_windows:
                 self.run_cmd(f'del /Q "{remote_script_path}"', check=cleanup_check)
@@ -137,7 +134,8 @@ class SshLinuxConnector(Connector):
             key_part = f"-i {shlex.quote(self.target['ssh_key_path'])}"
         
         port_opt = "-P" if is_scp else "-p"
-        return f"{port_opt} {self.target['port']} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {key_part}"
+        port = self.port if self.port is not None else 22
+        return f"{port_opt} {port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {key_part}"
 
     def run_cmd(self, cmd: str, check=True) -> subprocess.CompletedProcess:
         opts = self._ssh_base_opts(is_scp=False)
@@ -382,7 +380,8 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_tar_path: str, gpg_pubkey
         if not gpg_pubkey_path or not os.path.exists(gpg_pubkey_path):
             raise ValueError(f"Шифрование включено, но GPG-ключ не найден или не указан: {gpg_pubkey_path}")
         
-        remote_pubkey_tmp = os.path.join(tmp_dir, f"pubkey_{ts}.asc") if is_windows else f"{tmp_dir}/pubkey_{ts}.asc"
+        safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
+        remote_pubkey_tmp = os.path.join(tmp_dir, f"{ts}_{safe_name}.asc") if is_windows else f"{tmp_dir}/{ts}_{safe_name}.asc"
         conn.copy_to_target(gpg_pubkey_path, remote_pubkey_tmp)
     
     remote_gpg_path = remote_tar_path + ".gpg"
@@ -477,7 +476,7 @@ def run_backup_job(task: dict, target: dict, pre_script: dict, post_script: dict
     # 1. Pre-script
     if pre_script:
         logger.info(messages.MSG_RUNNING_PRE_SCRIPT)
-        conn.execute_script(pre_script["content"], pre_script["name"], is_windows, ts)
+        conn.execute_script(pre_script["path"], pre_script["name"], task["name"], is_windows, ts)
 
     # 2. Archive
     if target["backend_copy"] == "tar":
@@ -529,6 +528,6 @@ def run_backup_job(task: dict, target: dict, pre_script: dict, post_script: dict
     # 6. Post-script
     if post_script:
         logger.info(messages.MSG_RUNNING_POST_SCRIPT)
-        conn.execute_script(post_script["content"], post_script["name"], is_windows, ts)
+        conn.execute_script(post_script["path"], post_script["name"], task["name"], is_windows, ts)
 
     return local_files[0] if len(local_files) == 1 else local_files

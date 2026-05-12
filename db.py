@@ -144,6 +144,3 @@ def execute(query: str, params: tuple = ()) -> int:
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL EXECUTE] Last row ID: {cursor.lastrowid}")
     return cursor.lastrowid
-
-# Initialize DB on import
-init_db()

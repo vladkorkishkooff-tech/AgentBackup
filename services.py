@@ -5,7 +5,7 @@ import shutil
 import logging
 from pathlib import Path
 from db import fetch_all, fetch_one, execute
-from config import TZ
+from config import TZ, DEFAULT_BACKUP_DIR
 import messages
 
 def _get_logger():
@@ -197,6 +197,11 @@ def list_current_jobs(show_all=False):
     return filtered
 
 def create_job(task_id: int, start_at_dt=None):
+    t = fetch_one("SELECT id, active FROM task WHERE id = ?", (task_id,))
+    if not t:
+        raise ValueError("Конфигурация не найдена.")
+    if not t["active"]:
+        raise ValueError("Нельзя создать задание: конфигурация не активна.")
     start_at = utc_now().isoformat() if start_at_dt is None else db_time(start_at_dt)
     row_id = execute("INSERT INTO jobs (task_id, start_at, status) VALUES (?, ?, ?)", (task_id, start_at, messages.STATUS_PENDING))
     _get_logger().info("Создано задание: id=%s task_id=%s start_at=%s", row_id, task_id, start_at)
@@ -268,3 +273,90 @@ def schedule_cron_jobs():
                 logger.info(messages.MSG_CRON_SCHEDULED.format(t["id"], next_run_utc.isoformat()))
             except Exception as exc:
                 logger.error(messages.MSG_CRON_FAILED.format(t["id"], t["cron"]), exc_info=True)
+
+
+def run_job_backup(job: dict):
+    """Полный цикл выполнения задания: загрузка из БД, runner, success/failed. SQL только здесь."""
+    import subprocess
+    import traceback
+
+    import runner as runner_mod
+
+    job_id = job["id"]
+    logger = _get_logger()
+    logger.info(messages.MSG_JOB_START.format(job_id))
+    execute("UPDATE jobs SET status = ? WHERE id = ?", (messages.STATUS_PROCESSING, job_id))
+
+    try:
+        task_row = fetch_one("SELECT * FROM task WHERE id = ?", (job["task_id"],))
+        if not task_row:
+            raise ValueError(f"Task {job['task_id']} not found")
+        task = dict(task_row)
+
+        target_row = fetch_one("SELECT * FROM target WHERE id = ?", (task["target_id"],))
+        if not target_row:
+            raise ValueError(f"Target {task['target_id']} not found")
+        target = dict(target_row)
+
+        if target["ssh_key_id"]:
+            ssh_k = fetch_one("SELECT path FROM ssh_key WHERE id = ?", (target["ssh_key_id"],))
+            target["ssh_key_path"] = ssh_k["path"] if ssh_k else ""
+        else:
+            target["ssh_key_path"] = ""
+
+        pre_script = None
+        post_script = None
+        if task["pre_script_id"]:
+            s = fetch_one("SELECT path, name FROM script WHERE id = ?", (task["pre_script_id"],))
+            if not s or not os.path.exists(s["path"]):
+                missing_path = s["path"] if s else "<нет записи>"
+                raise FileNotFoundError(messages.MSG_SCRIPT_NOT_FOUND.format(task["pre_script_id"], missing_path))
+            pre_script = {"name": s["name"], "path": s["path"]}
+        if task["post_script_id"]:
+            s = fetch_one("SELECT path, name FROM script WHERE id = ?", (task["post_script_id"],))
+            if not s or not os.path.exists(s["path"]):
+                missing_path = s["path"] if s else "<нет записи>"
+                raise FileNotFoundError(messages.MSG_SCRIPT_NOT_FOUND.format(task["post_script_id"], missing_path))
+            post_script = {"name": s["name"], "path": s["path"]}
+
+        gpg_pubkey_path = (task.get("gpg_key") or "").strip()
+        if task.get("encrypt"):
+            if not gpg_pubkey_path or not os.path.exists(gpg_pubkey_path):
+                raise FileNotFoundError(
+                    f"Шифрование включено, но GPG-ключ не найден или путь пуст: {gpg_pubkey_path!r}"
+                )
+
+        effective_backup_dir = task.get("backup_dir") or DEFAULT_BACKUP_DIR
+
+        local_file = runner_mod.run_backup_job(
+            task=task,
+            target=target,
+            pre_script=pre_script,
+            post_script=post_script,
+            gpg_pubkey_path=gpg_pubkey_path,
+            backup_dir=effective_backup_dir,
+        )
+
+        logger.info(messages.MSG_JOB_SUCCESS.format(job_id, local_file))
+        execute(
+            "UPDATE jobs SET status = ?, end_at = ? WHERE id = ?",
+            (messages.STATUS_SUCCESS, utc_now().isoformat(), job_id),
+        )
+    except Exception as e:
+        error_msg = str(e)
+        if isinstance(e, subprocess.CalledProcessError):
+            stderr = (e.stderr or "").strip()
+            if "Permissions" in stderr and "too open" in stderr:
+                error_msg += (
+                    "\nВНИМАНИЕ: Ошибка прав доступа к SSH-ключу! "
+                    "Убедитесь, что права на ключ установлены как 0600.\nДетали: "
+                    + stderr
+                )
+            elif stderr:
+                error_msg += f"\nДетали ошибки: {stderr}"
+        logger.error(messages.MSG_JOB_FAILED.format(job_id, error_msg))
+        logger.debug(traceback.format_exc())
+        execute(
+            "UPDATE jobs SET status = ?, end_at = ? WHERE id = ?",
+            (messages.STATUS_FAILED, utc_now().isoformat(), job_id),
+        )

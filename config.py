@@ -1,4 +1,5 @@
 import os
+import sys
 import logging
 from pathlib import Path
 
@@ -8,32 +9,42 @@ BASE_DIR = Path(__file__).resolve().parent
 # Environment configurations
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 DEFAULT_BACKUP_DIR = os.getenv("DEFAULT_BACKUP_DIR", "backup")
-BACKUP_DISK_USED_THRESHOLD = int(os.getenv("BACKUP_DISK_USED_THRESHOLD", "90"))
+_raw_disk = os.getenv("BACKUP_DISK_USED_THRESHOLD")
+if _raw_disk is None or str(_raw_disk).strip() == "":
+    BACKUP_DISK_USED_THRESHOLD = 0
+else:
+    BACKUP_DISK_USED_THRESHOLD = int(str(_raw_disk).strip())
 AGENT_MODE = os.getenv("AGENT_MODE", "POLL").upper()
 AGENT_POLL_INTERVAL_SECONDS = int(os.getenv("AGENT_POLL_INTERVAL_SECONDS", "120"))
 TZ = os.getenv("TZ", "UTC")
 
 # Setup logging
 def setup_logging(name: str, log_file: str):
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     logger = logging.getLogger(name)
     logger.setLevel(LOG_LEVEL)
     logger.propagate = False
 
     if logger.handlers:
         return logger
-    
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-    
-    # Console handler
-    ch = logging.StreamHandler()
+
+    formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+
+    ch = logging.StreamHandler(stream=sys.stdout)
     ch.setFormatter(formatter)
     logger.addHandler(ch)
-    
-    # File handler
+
     log_dir = BASE_DIR / "logs"
     log_dir.mkdir(exist_ok=True)
     fh = logging.FileHandler(log_dir / log_file, encoding="utf-8")
     fh.setFormatter(formatter)
     logger.addHandler(fh)
-    
+
     return logger

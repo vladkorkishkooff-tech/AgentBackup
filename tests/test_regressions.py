@@ -126,6 +126,12 @@ class TestRegressions(unittest.TestCase):
 
         self.assertEqual(row["start_at"], "2026-05-11T12:30:00")
 
+    def test_create_job_rejects_inactive_task(self):
+        task_id = self._create_task()
+        db.execute("UPDATE task SET active = 0 WHERE id = ?", (task_id,))
+        with self.assertRaises(ValueError):
+            services.create_job(task_id)
+
     def test_cancel_invalid_jobs_cancels_missing_task(self):
         db.execute(
             "INSERT INTO jobs (task_id, start_at, status) VALUES (?, ?, ?)",
@@ -162,6 +168,40 @@ class TestRegressions(unittest.TestCase):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             ("task", 1, 1, "/tmp", 0, 0, 0, 0),
+        )
+
+
+    def test_gpg_pubkey_deleted_separately_on_windows(self):
+        """del /Q pubkey должен вызываться отдельной командой после GPG-скрипта на Windows.
+        Это исправление бага: cmd.exe /c <многострочный скрипт> не гарантирует
+        выполнение всех строк, поэтому del внутри скрипта был ненадёжен."""
+        import os, tempfile
+
+        target = {"backend_connect": "local-windows", "robocopy_opts": ""}
+        task = {"encrypt": 1, "name": "gpgt"}
+        ts = "20260512_180000"
+
+        # Создаём временный файл-заглушку публичного ключа
+        with tempfile.NamedTemporaryFile(suffix=".asc", delete=False) as f:
+            f.write(b"fake gpg key")
+            pubkey_path = f.name
+
+        try:
+            conn = CommandRecorder(target)
+            # Мокируем copy_to_target чтобы не делать реальное копирование
+            conn.copy_to_target = lambda src, dst: None
+
+            runner.do_gpg_encrypt(task, conn, "C:\\Temp\\archive.tar.gz", pubkey_path, ts)
+        except Exception:
+            pass  # GPG не установлен — нас интересует только набор команд
+        finally:
+            os.unlink(pubkey_path)
+
+        # Проверяем что среди команд есть отдельный вызов del /Q для pubkey
+        del_cmds = [c for c in conn.commands if c.startswith("del /Q") and f"{ts}_gpgt.asc" in c]
+        self.assertTrue(
+            len(del_cmds) >= 1,
+            f"Ожидался отдельный del /Q для asc, но команды были: {conn.commands}",
         )
 
 
