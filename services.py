@@ -3,9 +3,12 @@ import zoneinfo
 import os
 import shutil
 import logging
+import re
 from pathlib import Path
+from typing import Optional
 from db import fetch_all, fetch_one, execute
 from config import TZ, DEFAULT_BACKUP_DIR
+import validators
 import messages
 
 def _get_logger():
@@ -19,7 +22,25 @@ def get_local_tz():
     try:
         return zoneinfo.ZoneInfo(TZ)
     except Exception:
+        fixed = _fixed_offset_tz(TZ)
+        if fixed is not None:
+            return fixed
         return datetime.timezone.utc
+
+def _fixed_offset_tz(tz_name: str):
+    known_offsets = {
+        "Europe/Moscow": 3,
+    }
+    if tz_name in known_offsets:
+        return datetime.timezone(datetime.timedelta(hours=known_offsets[tz_name]), tz_name)
+    match = re.fullmatch(r"UTC([+-])(\d{1,2})(?::?(\d{2}))?", tz_name or "")
+    if not match:
+        return None
+    sign, hours, minutes = match.groups()
+    delta = datetime.timedelta(hours=int(hours), minutes=int(minutes or 0))
+    if sign == "-":
+        delta = -delta
+    return datetime.timezone(delta, tz_name)
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
@@ -32,7 +53,7 @@ def to_utc(dt: datetime.datetime):
         dt = dt.replace(tzinfo=get_local_tz())
     return dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
-def db_time(dt: datetime.datetime | None = None) -> str:
+def db_time(dt: Optional[datetime.datetime] = None) -> str:
     if dt is None:
         return utc_now().isoformat()
     if dt.tzinfo is None:
@@ -74,6 +95,9 @@ def get_ssh_key(key_id: int):
     return fetch_one("SELECT * FROM ssh_key WHERE id = ?", (key_id,))
 
 def create_ssh_key(name: str, description: str, path: str):
+    errors = validators.validate_ssh_key({"name": name, "path": path})
+    if errors:
+        raise ValueError("; ".join(errors))
     row_id = execute("INSERT INTO ssh_key (name, description, path) VALUES (?, ?, ?)", (name, description, path))
     _get_logger().info("Добавлен SSH-ключ: id=%s name=%s", row_id, name)
     return row_id
@@ -93,6 +117,9 @@ def get_script(script_id: int):
     return fetch_one("SELECT * FROM script WHERE id = ?", (script_id,))
 
 def create_script(name: str, description: str, path: str):
+    errors = validators.validate_script({"name": name, "path": path})
+    if errors:
+        raise ValueError("; ".join(errors))
     row_id = execute("INSERT INTO script (name, description, path) VALUES (?, ?, ?)", (name, description, path))
     _get_logger().info("Добавлен скрипт: id=%s name=%s", row_id, name)
     return row_id
@@ -117,6 +144,11 @@ def get_target(target_id: int):
     return fetch_one("SELECT * FROM target WHERE id = ?", (target_id,))
 
 def create_target(data: dict):
+    errors = validators.validate_target(data)
+    if data.get("ssh_key_id") and not get_ssh_key(int(data["ssh_key_id"])):
+        errors.append("SSH-ключ не найден.")
+    if errors:
+        raise ValueError("; ".join(errors))
     cols = list(data.keys())
     vals = tuple(data.values())
     placeholders = ",".join(["?"] * len(cols))
@@ -127,6 +159,16 @@ def create_target(data: dict):
 def update_target(target_id: int, data: dict):
     if not data:
         return
+    current = get_target(target_id)
+    if not current:
+        raise ValueError("Хост не найден.")
+    merged = dict(current)
+    merged.update(data)
+    errors = validators.validate_target(merged)
+    if merged.get("ssh_key_id") and not get_ssh_key(int(merged["ssh_key_id"])):
+        errors.append("SSH-ключ не найден.")
+    if errors:
+        raise ValueError("; ".join(errors))
     cols = list(data.keys())
     vals = list(data.values())
     set_clause = ", ".join([f"{c} = ?" for c in cols])
@@ -149,6 +191,15 @@ def get_task(task_id: int):
     return fetch_one("SELECT * FROM task WHERE id = ?", (task_id,))
 
 def create_task(data: dict):
+    target = get_target(data.get("target_id")) if data.get("target_id") else None
+    errors = validators.validate_task(data, target)
+    if data.get("target_id") and not target:
+        errors.append("Хост для конфигурации не найден.")
+    for field_name, label in (("pre_script_id", "Пре-скрипт"), ("post_script_id", "Пост-скрипт")):
+        if data.get(field_name) and not get_script(int(data[field_name])):
+            errors.append(f"{label} не найден.")
+    if errors:
+        raise ValueError("; ".join(errors))
     data['upd'] = 0
     cols = list(data.keys())
     vals = tuple(data.values())
@@ -160,6 +211,20 @@ def create_task(data: dict):
 def update_task(task_id: int, data: dict):
     if not data:
         return
+    current = get_task(task_id)
+    if not current:
+        raise ValueError("Конфигурация не найдена.")
+    merged = dict(current)
+    merged.update(data)
+    target = get_target(merged.get("target_id")) if merged.get("target_id") else None
+    errors = validators.validate_task(merged, target)
+    if merged.get("target_id") and not target:
+        errors.append("Хост для конфигурации не найден.")
+    for field_name, label in (("pre_script_id", "Пре-скрипт"), ("post_script_id", "Пост-скрипт")):
+        if merged.get(field_name) and not get_script(int(merged[field_name])):
+            errors.append(f"{label} не найден.")
+    if errors:
+        raise ValueError("; ".join(errors))
     data['upd'] = 1
     cols = list(data.keys())
     vals = list(data.values())
@@ -309,6 +374,13 @@ def run_job_backup(job: dict):
             target["ssh_key_path"] = ssh_k["path"] if ssh_k else ""
         else:
             target["ssh_key_path"] = ""
+
+        validation_errors = validators.validate_target(target)
+        validation_errors.extend(validators.validate_task(task, target))
+        if target.get("ssh_key_id") and not target.get("ssh_key_path"):
+            validation_errors.append("SSH-ключ не найден.")
+        if validation_errors:
+            raise ValueError("; ".join(validation_errors))
 
         pre_script = None
         post_script = None

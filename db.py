@@ -24,7 +24,6 @@ def get_connection():
         _local.conn = sqlite3.connect(DB_PATH)
         _local.conn.row_factory = sqlite3.Row
         _local.conn.execute("PRAGMA journal_mode=WAL;")
-        _local.conn.execute("PRAGMA foreign_keys=ON;")
     return _local.conn
 
 def init_db():
@@ -52,8 +51,7 @@ def init_db():
         "backup_dir" TEXT,
         "split" BOOLEAN NOT NULL,
         "split_size_mb10" INTEGER,
-        PRIMARY KEY("id"),
-        FOREIGN KEY("target_id") REFERENCES "target"("id") ON DELETE CASCADE
+        PRIMARY KEY("id")
     );
     """)
 
@@ -64,8 +62,7 @@ def init_db():
         "start_at" TIMESTAMP NOT NULL,
         "status" TEXT NOT NULL CHECK("status" IN ('pending', 'processing', 'success', 'failed', 'cancelled')),
         "end_at" TIMESTAMP,
-        PRIMARY KEY("id"),
-        FOREIGN KEY("task_id") REFERENCES "task"("id") ON DELETE CASCADE
+        PRIMARY KEY("id")
     );
     """)
 
@@ -123,6 +120,7 @@ def fetch_all(query: str, params: tuple = ()):
     res = cursor.fetchall()
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL FETCH_ALL] Returned {len(res)} rows")
+        logger.debug(f"[SQL FETCH_ALL] Results: {[dict(row) for row in res]}")
     return res
 
 def fetch_one(query: str, params: tuple = ()):
@@ -135,6 +133,7 @@ def fetch_one(query: str, params: tuple = ()):
     res = cursor.fetchone()
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL FETCH_ONE] Returned {'1 row' if res else 'None'}")
+        logger.debug(f"[SQL FETCH_ONE] Result: {dict(res) if res else None}")
     return res
 
 def execute(query: str, params: tuple = ()) -> int:

@@ -6,9 +6,26 @@ from pathlib import Path
 # Base paths
 BASE_DIR = Path(__file__).resolve().parent
 
+def _load_env_file():
+    env_path = BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    with env_path.open("r", encoding="utf-8") as env_file:
+        for raw_line in env_file:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key:
+                os.environ.setdefault(key, value)
+
+_load_env_file()
+
 # Environment configurations
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-DEFAULT_BACKUP_DIR = os.getenv("DEFAULT_BACKUP_DIR", "backup")
+DEFAULT_BACKUP_DIR = os.getenv("DEFAULT_BACKUP_DIR", str(BASE_DIR / "backup"))
 _raw_disk = os.getenv("BACKUP_DISK_USED_THRESHOLD")
 if _raw_disk is None or str(_raw_disk).strip() == "":
     BACKUP_DISK_USED_THRESHOLD = 0

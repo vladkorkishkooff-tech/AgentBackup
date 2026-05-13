@@ -19,6 +19,21 @@ def wait_enter():
 def print_hint(text):
     print(f"{MESSAGES['hint_prefix']}{text}")
 
+def print_summary(data, labels):
+    print("\nЗаполненные значения:")
+    for key, label in labels:
+        print(f"{label}: {data.get(key) if data.get(key) is not None else ''}")
+
+def parse_bool_input(value, default=None):
+    normalized = str(value).strip().lower()
+    if not normalized and default is not None:
+        return default
+    if normalized in ("1", "y", "yes", "д", "да", "true"):
+        return 1
+    if normalized in ("0", "n", "no", "н", "нет", "false"):
+        return 0
+    return None
+
 def print_table(headers, rows):
     if not rows:
         print(MESSAGES["no_data"])
@@ -107,6 +122,16 @@ def keys_menu():
                 continue
             
             print_hint(MESSAGES["ssh_key_permissions_hint"])
+            print_summary({"name": name, "description": desc, "path": path}, [
+                ("name", LABELS["keys"]["fields"]["name"]),
+                ("description", LABELS["keys"]["fields"]["description"]),
+                ("path", LABELS["keys"]["fields"]["path"]),
+            ])
+            confirm = input(MESSAGES["confirm_save"]).strip().lower()
+            if confirm in ('n', 'no', 'нет'):
+                print(MESSAGES["cancelled"])
+                wait_enter()
+                continue
             try:
                 key_id = services.create_ssh_key(name, desc, path)
                 logger.info("Через интерфейс добавлен SSH-ключ: id=%s name=%s", key_id, name)
@@ -116,6 +141,7 @@ def keys_menu():
             wait_enter()
         elif choice == "4":
             try:
+                print_hint(MESSAGES["delete_record_only_hint"])
                 key_id = int(input(MESSAGES["confirm_delete"]).strip())
                 services.delete_ssh_key(key_id)
                 logger.info("Через интерфейс удален SSH-ключ: id=%s", key_id)
@@ -155,7 +181,17 @@ def scripts_menu():
                 for e in errors: print(MESSAGES["error"].format(e))
                 wait_enter()
                 continue
-                
+
+            print_summary({"name": name, "description": desc, "path": path}, [
+                ("name", LABELS["scripts"]["fields"]["name"]),
+                ("description", LABELS["scripts"]["fields"]["description"]),
+                ("path", LABELS["scripts"]["fields"]["path"]),
+            ])
+            confirm = input(MESSAGES["confirm_save"]).strip().lower()
+            if confirm in ('n', 'no', 'нет'):
+                print(MESSAGES["cancelled"])
+                wait_enter()
+                continue
             try:
                 script_id = services.create_script(name, desc, path)
                 logger.info("Через интерфейс добавлен скрипт: id=%s name=%s", script_id, name)
@@ -165,6 +201,7 @@ def scripts_menu():
             wait_enter()
         elif choice == "4":
             try:
+                print_hint(MESSAGES["delete_record_only_hint"])
                 script_id = int(input(MESSAGES["confirm_delete"]).strip())
                 services.delete_script(script_id)
                 logger.info("Через интерфейс удален скрипт: id=%s", script_id)
@@ -284,7 +321,25 @@ def add_host():
         for e in errors: print(MESSAGES["validation_error"].format(e))
         wait_enter()
         return
-    
+
+    host_summary = [
+        ("name", LABELS["hosts"]["fields"]["name"]),
+        ("description", LABELS["hosts"]["fields"]["description"]),
+        ("backend_copy", LABELS["hosts"]["fields"]["backend_copy"]),
+        ("backend_connect", LABELS["hosts"]["fields"]["backend_connect"]),
+        ("host", LABELS["hosts"]["fields"]["host"]),
+        ("user", LABELS["hosts"]["fields"]["user"]),
+        ("port", LABELS["hosts"]["fields"]["port"]),
+        ("ssh_key_id", LABELS["hosts"]["fields"]["ssh_key_id"]),
+        ("active", LABELS["hosts"]["fields"]["active"]),
+        ("ssh_opts", LABELS["hosts"]["fields"]["ssh_opts"]),
+        ("rsync_opts", LABELS["hosts"]["fields"]["rsync_opts"]),
+        ("sftp_opts", LABELS["hosts"]["fields"]["sftp_opts"]),
+        ("scp_opts", LABELS["hosts"]["fields"]["scp_opts"]),
+        ("cp_opts", LABELS["hosts"]["fields"]["cp_opts"]),
+        ("robocopy_opts", LABELS["hosts"]["fields"]["robocopy_opts"]),
+    ]
+    print_summary(data, host_summary)
     confirm = input(MESSAGES["confirm_save"]).strip().lower()
     if confirm not in ('n', 'no', 'нет'):
         try:
@@ -384,7 +439,10 @@ def edit_host():
             if 0 <= idx < len(fields):
                 key, label = fields[idx]
                 new_val = input(MESSAGES["field_new_val"].format(label)).strip()
-                if key in ("port", "ssh_key_id", "active"):
+                if key == "active":
+                    parsed = parse_bool_input(new_val)
+                    data[key] = parsed if parsed is not None else data.get(key)
+                elif key in ("port", "ssh_key_id"):
                     data[key] = int(new_val) if new_val.isdigit() else None
                 else:
                     data[key] = new_val
@@ -481,7 +539,7 @@ def add_task():
             break
             
     active_str = input("Активно? [Y/n]: ").strip().lower()
-    data["active"] = active_str not in ('n', 'no', 'нет')
+    data["active"] = parse_bool_input(active_str, default=1)
     
     scripts = services.list_scripts()
     if scripts:
@@ -500,14 +558,15 @@ def add_task():
     data["exclude"] = input(f"{LABELS['tasks']['fields']['exclude']}: ").strip()
     
     inc_str = input("Инкремент? [y/N]: ").strip().lower()
-    data["incremental"] = inc_str in ('y', 'yes', 'да')
+    data["incremental"] = parse_bool_input(inc_str, default=0)
     if data["incremental"]:
-        data["inc_count"] = int(input(f"{LABELS['tasks']['fields']['inc_count']} [5]: ").strip() or "5")
+        inc_count_str = input(f"{LABELS['tasks']['fields']['inc_count']} [5]: ").strip()
+        data["inc_count"] = int(inc_count_str) if inc_count_str.isdigit() else inc_count_str
     else:
         data["inc_count"] = None
         
     enc_str = input("Шифровать? [y/N]: ").strip().lower()
-    data["encrypt"] = enc_str in ('y', 'yes', 'да')
+    data["encrypt"] = parse_bool_input(enc_str, default=0)
     if data["encrypt"]:
         data["gpg_key"] = input(f"{LABELS['tasks']['fields']['gpg_key']}: ").strip()
     else:
@@ -516,9 +575,10 @@ def add_task():
     data["backup_dir"] = input(f"{LABELS['tasks']['fields']['backup_dir']} (пусто - дефолт): ").strip()
     
     split_str = input("Разделять архив? [y/N]: ").strip().lower()
-    data["split"] = split_str in ('y', 'yes', 'да')
+    data["split"] = parse_bool_input(split_str, default=0)
     if data["split"]:
-        data["split_size_mb10"] = int(input(f"{LABELS['tasks']['fields']['split_size_mb10']} [1000]: ").strip() or "1000")
+        split_size_str = input(f"{LABELS['tasks']['fields']['split_size_mb10']} [1000]: ").strip()
+        data["split_size_mb10"] = int(split_size_str) if split_size_str.isdigit() else split_size_str
     else:
         data["split_size_mb10"] = None
         
@@ -527,7 +587,26 @@ def add_task():
         for e in errors: print(MESSAGES["validation_error"].format(e))
         wait_enter()
         return
-    
+
+    task_summary = [
+        ("name", LABELS["tasks"]["fields"]["name"]),
+        ("description", LABELS["tasks"]["fields"]["description"]),
+        ("target_id", LABELS["tasks"]["fields"]["target_id"]),
+        ("active", LABELS["tasks"]["fields"]["active"]),
+        ("pre_script_id", LABELS["tasks"]["fields"]["pre_script_id"]),
+        ("post_script_id", LABELS["tasks"]["fields"]["post_script_id"]),
+        ("cron", LABELS["tasks"]["fields"]["cron"]),
+        ("include", LABELS["tasks"]["fields"]["include"]),
+        ("exclude", LABELS["tasks"]["fields"]["exclude"]),
+        ("incremental", LABELS["tasks"]["fields"]["incremental"]),
+        ("inc_count", LABELS["tasks"]["fields"]["inc_count"]),
+        ("encrypt", LABELS["tasks"]["fields"]["encrypt"]),
+        ("gpg_key", LABELS["tasks"]["fields"]["gpg_key"]),
+        ("backup_dir", LABELS["tasks"]["fields"]["backup_dir"]),
+        ("split", LABELS["tasks"]["fields"]["split"]),
+        ("split_size_mb10", LABELS["tasks"]["fields"]["split_size_mb10"]),
+    ]
+    print_summary(data, task_summary)
     confirm = input(MESSAGES["confirm_save"]).strip().lower()
     if confirm not in ('n', 'no', 'нет'):
         try:
@@ -610,7 +689,10 @@ def edit_task():
             if 0 <= idx < len(fields):
                 key, label = fields[idx]
                 new_val = input(MESSAGES["field_new_val"].format(label)).strip()
-                if key in ("target_id", "pre_script_id", "post_script_id", "active", "incremental", "inc_count", "encrypt", "split", "split_size_mb10"):
+                if key in ("active", "incremental", "encrypt", "split"):
+                    parsed = parse_bool_input(new_val)
+                    data[key] = parsed if parsed is not None else data.get(key)
+                elif key in ("target_id", "pre_script_id", "post_script_id", "inc_count", "split_size_mb10"):
                     data[key] = int(new_val) if new_val.isdigit() else None
                 else:
                     data[key] = new_val

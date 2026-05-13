@@ -4,6 +4,7 @@ import logging
 import datetime
 import os
 import shutil
+import argparse
 
 from config import AGENT_MODE, AGENT_POLL_INTERVAL_SECONDS, BACKUP_DISK_USED_THRESHOLD, DEFAULT_BACKUP_DIR, setup_logging
 import db
@@ -24,9 +25,13 @@ signal.signal(signal.SIGINT, handle_sigterm)
 def check_disk_space():
     if not BACKUP_DISK_USED_THRESHOLD:
         return True
-    if not os.path.exists(DEFAULT_BACKUP_DIR):
-        os.makedirs(DEFAULT_BACKUP_DIR, exist_ok=True)
-    usage = shutil.disk_usage(DEFAULT_BACKUP_DIR)
+    usage_path = DEFAULT_BACKUP_DIR
+    while usage_path and not os.path.exists(usage_path):
+        parent = os.path.dirname(os.path.abspath(usage_path))
+        if parent == usage_path:
+            break
+        usage_path = parent
+    usage = shutil.disk_usage(usage_path or os.getcwd())
     percent = (usage.used / usage.total) * 100
     if percent > BACKUP_DISK_USED_THRESHOLD:
         logger.warning(messages.MSG_DISK_USAGE_EXCEEDED.format(percent, BACKUP_DISK_USED_THRESHOLD))
@@ -36,6 +41,16 @@ def check_disk_space():
 
 def process_job(job):
     services.run_job_backup(dict(job))
+
+def configure_from_args(argv=None):
+    """CLI overrides for agent mode; env values stay the defaults."""
+    global AGENT_MODE, AGENT_POLL_INTERVAL_SECONDS
+    parser = argparse.ArgumentParser(description="Backup agent")
+    parser.add_argument("--mode", choices=("POLL", "ONETIME", "poll", "onetime"), default=AGENT_MODE)
+    parser.add_argument("--poll-interval", type=int, default=AGENT_POLL_INTERVAL_SECONDS)
+    args = parser.parse_args(argv)
+    AGENT_MODE = args.mode.upper()
+    AGENT_POLL_INTERVAL_SECONDS = args.poll_interval
 
 def agent_loop():
     logger.info(messages.MSG_AGENT_START.format(AGENT_MODE))
@@ -90,4 +105,5 @@ def agent_loop():
     logger.info(messages.MSG_AGENT_STOP)
 
 if __name__ == "__main__":
+    configure_from_args()
     agent_loop()

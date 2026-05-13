@@ -42,6 +42,13 @@ MSG_RUNNING_POST_SCRIPT = "Выполнение POST-скрипта"
 MSG_RUNNING_ROBOCOPY = "Выполнение ROBOCOPY: {}"
 MSG_RUNNING_WIN_TAR = "Выполнение TAR (Windows): {}"
 MSG_DOWNLOADING = "Загрузка файла {} в {}"
+MSG_TAR_COMPLETED = "TAR завершён: {}"
+MSG_ROBOCOPY_COMPLETED = "Robocopy завершён, архив: {}"
+MSG_GPG_COMPLETED = "GPG шифрование завершено: {}"
+MSG_SPLIT_COMPLETED = "Разбиение завершено, частей: {}"
+MSG_PRE_SCRIPT_COMPLETED = "PRE-скрипт завершён успешно"
+MSG_POST_SCRIPT_COMPLETED = "POST-скрипт завершён успешно"
+MSG_DOWNLOAD_COMPLETED = "Загрузка завершена: {}"
 
 # Validation Errors
 ERR_FIELD_REQUIRED = "Поле '{}' обязательно для заполнения."
@@ -73,6 +80,7 @@ MESSAGES = {
     "backend_copy_hint": "tar используется для Linux, robocopy-tar только для локального Windows.",
     "backend_connect_hint": "local-* используется для локального хоста; ssh-linux-* требует host/user/port и при необходимости SSH-ключ.",
     "ssh_key_permissions_hint": "Убедитесь, что файл приватного ключа имеет права 0600, иначе SSH может отклонить подключение.",
+    "delete_record_only_hint": "Удаляется только запись из базы данных. Файл на диске не удаляется.",
     "no_data": "Нет данных.",
     "yes": "Да",
     "no": "Нет",

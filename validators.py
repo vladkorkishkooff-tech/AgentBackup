@@ -1,7 +1,11 @@
 # validators.py
 import os
+from typing import Optional
 from croniter import croniter
 import messages
+
+def _is_bool_like(value) -> bool:
+    return isinstance(value, bool) or value in (0, 1)
 
 def validate_target(data: dict):
     errors = []
@@ -46,7 +50,7 @@ def validate_target(data: dict):
             
     return errors
 
-def validate_task(data: dict, target_row: dict | None = None):
+def validate_task(data: dict, target_row: Optional[dict] = None):
     errors = []
     if not data.get("name"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("name"))
@@ -54,6 +58,9 @@ def validate_task(data: dict, target_row: dict | None = None):
         errors.append(messages.ERR_FIELD_REQUIRED.format("target_id"))
     if not data.get("include"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("include"))
+    for field in ("active", "incremental", "encrypt", "split"):
+        if field not in data or data.get(field) is None or not _is_bool_like(data.get(field)):
+            errors.append(f"Поле '{field}' должно быть заполнено как Да/Нет.")
 
     cron = data.get("cron")
     if cron:
@@ -89,6 +96,22 @@ def validate_task(data: dict, target_row: dict | None = None):
         gpg = data.get("gpg_key")
         if not gpg or not str(gpg).strip():
             errors.append("Если включено шифрование, необходимо указать GPG-ключ.")
+
+    if data.get("incremental"):
+        try:
+            inc_count = int(data.get("inc_count"))
+            if inc_count <= 0:
+                errors.append("Количество инкрементов должно быть положительным числом.")
+        except (TypeError, ValueError):
+            errors.append("Количество инкрементов обязательно при включенном incremental.")
+
+    if data.get("split"):
+        try:
+            split_size = int(data.get("split_size_mb10"))
+            if split_size <= 0:
+                errors.append("Размер части split должен быть положительным числом.")
+        except (TypeError, ValueError):
+            errors.append("Размер архива обязателен при включенном split.")
 
     return errors
 

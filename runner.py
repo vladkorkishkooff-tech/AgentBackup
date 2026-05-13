@@ -5,11 +5,39 @@ import shutil
 import datetime
 import logging
 import traceback
+import re
 from typing import Dict, List, Optional, Tuple
 
 import messages
 
 logger = logging.getLogger("agent.runner")
+
+
+# ==========================================
+# Helper: subprocess wrapper with PID logging
+# ==========================================
+
+def _run_cmd_impl(cmd: str, shell=True, check=True, success_codes=None,
+                  encoding=None) -> subprocess.CompletedProcess:
+    """Запуск подпроцесса с логированием PID и кода возврата."""
+    if success_codes is None:
+        success_codes = [0]
+    logger.info(f"CMD: {cmd}")
+    kwargs: dict = {"shell": shell, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if encoding:
+        kwargs["encoding"] = encoding
+        kwargs["errors"] = "replace"
+    else:
+        kwargs["text"] = True
+    proc = subprocess.Popen(cmd, **kwargs)
+    logger.info(f"PID: {proc.pid}")
+    stdout, stderr = proc.communicate()
+    return_code = proc.returncode
+    if check and return_code not in success_codes:
+        raise subprocess.CalledProcessError(return_code, cmd, stdout, stderr)
+    logger.info(f"PID={proc.pid} завершён, код={return_code}")
+    return subprocess.CompletedProcess(cmd, return_code, stdout, stderr)
+
 
 def win_path(path: str) -> str:
     """Добавляет префикс \\\\?\\ для обхода лимита 260 символов на Windows только для длинных абсолютных путей."""
@@ -30,26 +58,32 @@ class Connector:
         self.port = self.target.get("port") or 22
         self.ssh_key = self.target.get("ssh_key_path", "")
 
-    def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess: 
+    def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
         raise NotImplementedError
-    def copy_to_target(self, local_path: str, remote_path: str): 
+
+    def copy_to_target(self, local_path: str, remote_path: str):
         raise NotImplementedError
-    def copy_from_target(self, remote_path: str, local_path: str): 
+
+    def copy_from_target(self, remote_path: str, local_path: str):
         raise NotImplementedError
-    def get_tmp_dir(self) -> str: 
+
+    def get_tmp_dir(self) -> str:
         return "/var/tmp"
-    
+
     def execute_script(self, script_path: str, script_display_name: str, task_name: str, is_windows: bool, ts: str):
         if not script_path or not os.path.isfile(script_path):
             raise FileNotFoundError(f"Скрипт не найден: {script_path}")
-        safe_task = "".join(c if c.isalnum() else "_" for c in task_name)
-        _, ext = os.path.splitext(script_path)
+        script_name = os.path.basename(script_display_name or script_path)
+        base_name, display_ext = os.path.splitext(script_name)
+        path_ext = os.path.splitext(script_path)[1]
+        ext = display_ext or path_ext
         if not ext:
             ext = ".bat" if is_windows else ".sh"
+        safe_base = "".join(c if c.isalnum() else "_" for c in (base_name or "script")).strip("_") or "script"
         if is_windows:
-            remote_script_path = f"{self.get_tmp_dir()}\\{ts}_{safe_task}{ext}"
+            remote_script_path = f"{self.get_tmp_dir()}\\{ts}_{safe_base}{ext}"
         else:
-            remote_script_path = f"{self.get_tmp_dir()}/{ts}_{safe_task}{ext}"
+            remote_script_path = f"{self.get_tmp_dir()}/{ts}_{safe_base}{ext}"
 
         execution_error = None
         try:
@@ -58,7 +92,7 @@ class Connector:
                 self.run_cmd(f'icacls "{remote_script_path}" /grant "%USERNAME%:RX"')
                 self.run_cmd(f'cmd.exe /c "{remote_script_path}"')
             else:
-                self.run_cmd(f"chmod +x {shlex.quote(remote_script_path)} && {shlex.quote(remote_script_path)}")
+                self.run_cmd(f"chmod u+rx {shlex.quote(remote_script_path)} && {shlex.quote(remote_script_path)}")
         except Exception as exc:
             execution_error = exc
             raise
@@ -69,68 +103,65 @@ class Connector:
             else:
                 self.run_cmd(f"rm -f {shlex.quote(remote_script_path)}", check=cleanup_check)
 
+
 class LocalWindowsConnector(Connector):
     def get_tmp_dir(self) -> str:
         return os.environ.get("TEMP", "C:\\Windows\\Temp")
-        
+
     def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
         logger.info(f"[WinLocal] RUN: {cmd}")
         if success_codes is None:
             success_codes = [0]
-            
+
         if "\n" in cmd.strip():
             ts_str = datetime.datetime.now().strftime("%H%M%S_%f")
             tmp_bat = os.path.join(self.get_tmp_dir(), f"run_{ts_str}.bat")
             with open(tmp_bat, "w", encoding="cp866") as f:
                 f.write("@echo off\n" + cmd)
-            
             try:
-                res = subprocess.run(f'"{tmp_bat}"', capture_output=True, text=True, encoding='cp866', errors='replace', shell=True)
-                stdout, stderr = res.stdout, res.stderr
-                return_code = res.returncode
+                return _run_cmd_impl(f'"{tmp_bat}"', shell=True, check=check,
+                                     success_codes=success_codes, encoding="cp866")
             finally:
                 if os.path.exists(tmp_bat):
-                    try: os.remove(tmp_bat)
-                    except: pass
+                    try:
+                        os.remove(tmp_bat)
+                    except Exception:
+                        pass
         else:
-            res = subprocess.run(cmd, capture_output=True, text=True, encoding='cp866', errors='replace', shell=True)
-            stdout, stderr = res.stdout, res.stderr
-            return_code = res.returncode
+            return _run_cmd_impl(cmd, shell=True, check=check,
+                                 success_codes=success_codes, encoding="cp866")
 
-        if check and return_code not in success_codes:
-            raise subprocess.CalledProcessError(return_code, cmd, stdout, stderr)
-        return subprocess.CompletedProcess(cmd, return_code, stdout, stderr)
-        
     def copy_to_target(self, local_path: str, remote_path: str):
         d, f = os.path.split(os.path.abspath(local_path))
         rd, rf = os.path.split(os.path.abspath(remote_path))
-        cmd = f'robocopy "{win_path(d)}" "{win_path(rd)}" "{f}" /R:3 /W:2'
+        opts = self.target.get("robocopy_opts") or ""
+        cmd = f'robocopy "{win_path(d)}" "{win_path(rd)}" "{f}" /R:3 /W:2 {opts}'
         logger.info(f"[WinLocal] CP TO: {cmd}")
         self.run_cmd(cmd, check=True, success_codes=list(range(8)))
-            
+
         if f.lower() != rf.lower():
             self.run_cmd(f'move /Y "{win_path(os.path.join(rd, f))}" "{win_path(remote_path)}"')
 
     def copy_from_target(self, remote_path: str, local_path: str):
         rd, rf = os.path.split(os.path.abspath(remote_path))
         d, f = os.path.split(os.path.abspath(local_path))
-        cmd = f'robocopy "{win_path(rd)}" "{win_path(d)}" "{rf}" /R:3 /W:2'
+        opts = self.target.get("robocopy_opts") or ""
+        cmd = f'robocopy "{win_path(rd)}" "{win_path(d)}" "{rf}" /R:3 /W:2 {opts}'
         logger.info(f"[WinLocal] CP FROM: {cmd}")
         self.run_cmd(cmd, check=True, success_codes=list(range(8)))
-        
+
         if rf.lower() != f.lower():
             self.run_cmd(f'move /Y "{win_path(os.path.join(d, rf))}" "{win_path(local_path)}"')
         if not os.path.exists(local_path):
             raise FileNotFoundError(f"Файл не скопирован: {remote_path}")
 
+
 class LocalLinuxCPConnector(Connector):
     def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
         logger.info(f"[Local-CP] RUN: {cmd}")
-        if success_codes is None: success_codes = [0]
-        res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-        if check and res.returncode not in success_codes:
-            raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
-        return res
+        if success_codes is None:
+            success_codes = [0]
+        return _run_cmd_impl(cmd, shell=True, check=check, success_codes=success_codes)
 
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("cp_opts") or ""
@@ -140,14 +171,13 @@ class LocalLinuxCPConnector(Connector):
         opts = self.target.get("cp_opts") or ""
         self.run_cmd(f"cp {opts} {shlex.quote(remote_path)} {shlex.quote(local_path)}")
 
+
 class LocalLinuxRsyncConnector(Connector):
     def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
         logger.info(f"[Local-Rsync] RUN: {cmd}")
-        if success_codes is None: success_codes = [0]
-        res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-        if check and res.returncode not in success_codes:
-            raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
-        return res
+        if success_codes is None:
+            success_codes = [0]
+        return _run_cmd_impl(cmd, shell=True, check=check, success_codes=success_codes)
 
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("rsync_opts") or ""
@@ -157,57 +187,76 @@ class LocalLinuxRsyncConnector(Connector):
         opts = self.target.get("rsync_opts") or ""
         self.run_cmd(f"rsync {opts} {shlex.quote(remote_path)} {shlex.quote(local_path)}")
 
+
 class SSHConnector(Connector):
     def run_cmd(self, cmd: str, check=True, success_codes=None) -> subprocess.CompletedProcess:
         logger.info(f"[SSH {self.ip}] RUN: {cmd}")
-        if success_codes is None: success_codes = [0]
+        if success_codes is None:
+            success_codes = [0]
         ssh_opts = self.target.get("ssh_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
         full_ssh = f"ssh {ssh_opts} {key_part} -p {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip} {shlex.quote(cmd)}"
-        res = subprocess.run(full_ssh, shell=True, capture_output=True, text=True)
-        if check and res.returncode not in success_codes:
-            raise subprocess.CalledProcessError(res.returncode, full_ssh, res.stdout, res.stderr)
-        return res
+        return _run_cmd_impl(full_ssh, shell=True, check=check, success_codes=success_codes)
+
 
 class SSHSCPConnector(SSHConnector):
+    """SCP-коннектор: команды копирования выполняются напрямую (без SSH-обёртки базового run_cmd)."""
+
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("scp_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
-        cmd = f"scp {opts} {key_part} -P {self.port} -o StrictHostKeyChecking=accept-new {shlex.quote(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
-        subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
+        cmd = f"scp {opts} -O {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {shlex.quote(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
+        logger.info(f"[SSHSCP] CP TO: {cmd}")
+        _run_cmd_impl(cmd, shell=True, check=True)
+
     def copy_from_target(self, remote_path: str, local_path: str):
         opts = self.target.get("scp_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
-        cmd = f"scp {opts} {key_part} -P {self.port} -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
-        subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
+        cmd = f"scp {opts} -O {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
+        logger.info(f"[SSHSCP] CP FROM: {cmd}")
+        _run_cmd_impl(cmd, shell=True, check=True)
+
 
 class SSHSFTPConnector(SSHConnector):
+    """SFTP-коннектор: команды копирования выполняются напрямую (без SSH-обёртки базового run_cmd)."""
+
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("sftp_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
         batch = f"put {shlex.quote(local_path)} {shlex.quote(remote_path)}"
-        cmd = f"echo {shlex.quote(batch)} | sftp {opts} {key_part} -P {self.port} -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
-        subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
+        cmd = f"echo {shlex.quote(batch)} | sftp {opts} {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
+        logger.info(f"[SSHSFTP] CP TO: {cmd}")
+        _run_cmd_impl(cmd, shell=True, check=True)
+
     def copy_from_target(self, remote_path: str, local_path: str):
         opts = self.target.get("sftp_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
         batch = f"get {shlex.quote(remote_path)} {shlex.quote(local_path)}"
-        cmd = f"echo {shlex.quote(batch)} | sftp {opts} {key_part} -P {self.port} -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
-        subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
+        cmd = f"echo {shlex.quote(batch)} | sftp {opts} {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
+        logger.info(f"[SSHSFTP] CP FROM: {cmd}")
+        _run_cmd_impl(cmd, shell=True, check=True)
+
 
 class SSHRsyncConnector(SSHConnector):
+    """Rsync-SSH коннектор: команды копирования выполняются напрямую (без SSH-обёртки базового run_cmd)."""
+
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("rsync_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
-        ssh_cmd = f"ssh -p {self.port} {key_part} -o StrictHostKeyChecking=accept-new"
-        cmd = f"rsync {opts} -e {shlex.quote(ssh_cmd)} {shlex.quote(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
-        subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
+        ssh_opts = self.target.get("ssh_opts") or ""
+        ssh_cmd = f"ssh {ssh_opts} -p {self.port} {key_part} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+        cmd = f"rsync -av {opts} -e {shlex.quote(ssh_cmd)} {shlex.quote(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
+        logger.info(f"[SSHRsync] CP TO: {cmd}")
+        _run_cmd_impl(cmd, shell=True, check=True)
+
     def copy_from_target(self, remote_path: str, local_path: str):
         opts = self.target.get("rsync_opts") or ""
         key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
-        ssh_cmd = f"ssh -p {self.port} {key_part} -o StrictHostKeyChecking=accept-new"
-        cmd = f"rsync {opts} -e {shlex.quote(ssh_cmd)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
-        subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
+        ssh_opts = self.target.get("ssh_opts") or ""
+        ssh_cmd = f"ssh {ssh_opts} -p {self.port} {key_part} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+        cmd = f"rsync -av {opts} -e {shlex.quote(ssh_cmd)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
+        logger.info(f"[SSHRsync] CP FROM: {cmd}")
+        _run_cmd_impl(cmd, shell=True, check=True)
 
 # ==========================================
 # Runner Functions
@@ -223,7 +272,12 @@ def get_connector(target: dict) -> Connector:
     raise ValueError(f"Unknown backend_connect: {bc}")
 
 def read_remote_int(conn: Connector, path: str) -> int:
-    res = conn.run_cmd(f"cat {shlex.quote(path)}")
+    res = conn.run_cmd(f"cat {shlex.quote(path)}", check=False)
+    if res.returncode != 0:
+        stderr = (res.stderr or "").lower()
+        if "no such file" in stderr or "cannot open" in stderr or "не удается" in stderr:
+            return 0
+        raise subprocess.CalledProcessError(res.returncode, res.args, res.stdout, res.stderr)
     try:
         return int(res.stdout.strip())
     except (ValueError, AttributeError):
@@ -231,6 +285,9 @@ def read_remote_int(conn: Connector, path: str) -> int:
 
 def write_remote_int(conn: Connector, path: str, val: int):
     conn.run_cmd(f"echo {val} > {shlex.quote(path)}")
+
+def shell_cmd(command: str) -> str:
+    return f"bash -lc {shlex.quote(command)}"
 
 def do_tar_backup(task: dict, conn: Connector, ts: str) -> str:
     tmp_dir = conn.get_tmp_dir()
@@ -247,13 +304,15 @@ def do_tar_backup(task: dict, conn: Connector, ts: str) -> str:
             conn.run_cmd(f"rm -f {shlex.quote(snar_path)}")
             current_inc = 0
         inc_part = f"--listed-incremental={shlex.quote(snar_path)}"
-        write_remote_int(conn, inc_count_path, current_inc + 1)
         tar_path = f"{tmp_dir}/{ts}_{safe_name}_inc{current_inc}.tar.gz"
     exc_part = " ".join([f"--exclude={shlex.quote(x)}" for x in excludes if x])
     inc_list = " ".join([shlex.quote(x) for x in includes if x])
-    cmd = f"tar {inc_part} {exc_part} -czf {shlex.quote(tar_path)} {inc_list}"
+    cmd = shell_cmd(f"tar --absolute-names {inc_part} -czpf {shlex.quote(tar_path)} {exc_part} {inc_list}")
     logger.info(messages.MSG_RUNNING_TAR)
     conn.run_cmd(cmd)
+    if task.get("incremental"):
+        write_remote_int(conn, inc_count_path, current_inc + 1)
+    logger.info(messages.MSG_TAR_COMPLETED.format(tar_path))
     return tar_path
 
 def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
@@ -262,15 +321,35 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
     includes = task.get("include", "").split(";")
     excludes = task.get("exclude", "").split(";") if task.get("exclude") else []
-    src_dir = includes[0].strip()
+    src_path = includes[0].strip() if includes else ""
+    if os.path.isfile(src_path):
+        src_dir, file_mask = os.path.split(src_path)
+        recursive_part = ""
+    else:
+        src_dir, file_mask = src_path, "*.*"
+        recursive_part = "/E"
     out_dir = os.path.join(tmp_dir, f"{ts}_{safe_name}")
     tar_path = f"{out_dir}.tar.gz"
     if not os.path.exists(out_dir): os.makedirs(out_dir, exist_ok=True)
     xd_part = ""
+    xf_part = ""
     if excludes:
-        xd_part = "/XD " + " ".join(f'"{win_path(x.strip())}"' for x in excludes if x.strip())
+        exclude_dirs = []
+        exclude_files = []
+        for item in excludes:
+            item = item.strip()
+            if not item:
+                continue
+            if os.path.isfile(item):
+                exclude_files.append(item)
+            else:
+                exclude_dirs.append(item)
+        if exclude_dirs:
+            xd_part = "/XD " + " ".join(f'"{win_path(x)}"' for x in exclude_dirs)
+        if exclude_files:
+            xf_part = "/XF " + " ".join(f'"{win_path(x)}"' for x in exclude_files)
     robo_opts = conn.target.get("robocopy_opts") or ""
-    robo_cmd = f'robocopy "{win_path(src_dir)}" "{win_path(out_dir)}" *.* /E /R:3 /W:2 {xd_part} {robo_opts}'
+    robo_cmd = f'robocopy "{win_path(src_dir)}" "{win_path(out_dir)}" "{file_mask}" {recursive_part} /R:3 /W:2 {xd_part} {xf_part} {robo_opts}'
     logger.info(messages.MSG_RUNNING_ROBOCOPY.format(robo_cmd))
     conn.run_cmd(robo_cmd, check=True, success_codes=list(range(8)))
     tar_cmd = f'tar -czf "{win_path(tar_path)}" -C "{win_path(out_dir)}" .'
@@ -278,6 +357,7 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     conn.run_cmd(tar_cmd)
     if is_windows: conn.run_cmd(f'rmdir /S /Q "{win_path(out_dir)}"')
     else: conn.run_cmd(f"rm -rf {shlex.quote(out_dir)}")
+    logger.info(messages.MSG_ROBOCOPY_COMPLETED.format(tar_path))
     return tar_path
 
 def do_gpg_encrypt(task: dict, conn: Connector, remote_path: str, pubkey_path: str, ts: str) -> str:
@@ -298,21 +378,69 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_path: str, pubkey_path: s
         conn.run_cmd(f'del /Q "{win_path(remote_path)}"', check=False)
     else:
         conn.run_cmd(f"rm -f {shlex.quote(remote_key)} {shlex.quote(remote_path)}", check=False)
-    return remote_path + ".gpg"
+    result_path = remote_path + ".gpg"
+    logger.info(messages.MSG_GPG_COMPLETED.format(result_path))
+    return result_path
 
 def do_split(conn: Connector, remote_path: str, size_mb: int) -> List[str]:
+    """Разбиение архива на части. Если size_mb <= 0, возвращает пустой список."""
     logger.info(messages.MSG_RUNNING_SPLIT.format(size_mb))
+    if size_mb <= 0:
+        logger.info("Пропуск split: size_mb <= 0")
+        return []
     is_windows = (conn.target.get("backend_connect") == "local-windows")
     bytes_count = size_mb * 1000000
     parts_prefix = remote_path + ".part"
     if is_windows:
-        win_remote = win_path(remote_path).replace("\\", "\\\\")
-        win_parts = win_path(parts_prefix).replace("\\", "\\\\")
-        script = f'$size = {bytes_count}\n$in = [System.IO.File]::OpenRead("{win_remote}")\n$buffer = New-Object byte[] $size\n$count = 0\nwhile (($read = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {{\n    $partPath = "{win_parts}" + $count.ToString("000")\n    $out = [System.IO.File]::Create($partPath)\n    $out.Write($buffer, 0, $read)\n    $out.Close()\n    $count++\n}}\n$in.Close()'
-        conn.run_cmd(f"powershell -Command {shlex.quote(script)}")
-        conn.run_cmd(f'del /Q "{win_path(remote_path)}"')
+        def ps_quote(value: str) -> str:
+            return "'" + win_path(value).replace("'", "''") + "'"
+
+        script_path = os.path.join(
+            conn.get_tmp_dir(),
+            f"split_{datetime.datetime.now().strftime('%H%M%S_%f')}.ps1",
+        )
+        script = (
+            f"$size = {bytes_count}\n"
+            f"$inputPath = {ps_quote(remote_path)}\n"
+            f"$partsPrefix = {ps_quote(parts_prefix)}\n"
+            "$inputStream = [System.IO.File]::OpenRead($inputPath)\n"
+            "try {\n"
+            "    $buffer = New-Object byte[] $size\n"
+            "    $count = 0\n"
+            "    while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {\n"
+            "        $partPath = $partsPrefix + $count.ToString('000')\n"
+            "        $out = [System.IO.File]::Create($partPath)\n"
+            "        try { $out.Write($buffer, 0, $read) } finally { $out.Close() }\n"
+            "        $count++\n"
+            "    }\n"
+            "} finally {\n"
+            "    $inputStream.Close()\n"
+            "}\n"
+        )
+        with open(script_path, "w", encoding="utf-8-sig") as f:
+            f.write(script)
+        try:
+            conn.run_cmd(f'powershell -NoProfile -ExecutionPolicy Bypass -File "{win_path(script_path)}"')
+            conn.run_cmd(f'del /Q "{win_path(remote_path)}"')
+        finally:
+            if os.path.exists(script_path):
+                try:
+                    os.remove(script_path)
+                except Exception:
+                    pass
     else:
-        conn.run_cmd(f"split -b {bytes_count} -d {shlex.quote(remote_path)} {shlex.quote(parts_prefix)}")
+        tmp_prefix = remote_path + ".split_tmp_"
+        conn.run_cmd(f"split -b {bytes_count} -a 3 {shlex.quote(remote_path)} {shlex.quote(tmp_prefix)}")
+        rename_script = (
+            "set -e; "
+            "i=0; "
+            f"for f in {shlex.quote(tmp_prefix)}*; do "
+            f"new=$(printf '%s%03d' {shlex.quote(parts_prefix)} \"$i\"); "
+            'mv "$f" "$new"; '
+            "i=$((i+1)); "
+            "done"
+        )
+        conn.run_cmd(f"sh -c {shlex.quote(rename_script)}")
         conn.run_cmd(f"rm -f {shlex.quote(remote_path)}")
     parts = []
     if is_windows:
@@ -320,10 +448,10 @@ def do_split(conn: Connector, remote_path: str, size_mb: int) -> List[str]:
         for f in os.listdir(parent):
             if f.startswith(base): parts.append(os.path.join(parent, f))
     else:
-        # For Linux/SSH, dynamically find all parts using ls
         res = conn.run_cmd(f"ls -1 {shlex.quote(parts_prefix)}*")
         for line in res.stdout.splitlines():
             if line.strip(): parts.append(line.strip())
+    logger.info(messages.MSG_SPLIT_COMPLETED.format(len(parts)))
     return sorted(parts)
 
 def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, gpg_pubkey_path=None, backup_dir=None) -> str:
@@ -332,6 +460,7 @@ def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, 
     if pre_script:
         logger.info(messages.MSG_RUNNING_PRE_SCRIPT)
         conn.execute_script(pre_script["path"], pre_script["name"], task["name"], "windows" in target["backend_connect"], ts)
+        logger.info(messages.MSG_PRE_SCRIPT_COMPLETED)
     if target["backend_copy"] == "robocopy-tar": remote_file = do_robocopy_backup(task, conn, ts)
     else: remote_file = do_tar_backup(task, conn, ts)
     if task.get("encrypt") and gpg_pubkey_path: remote_file = do_gpg_encrypt(task, conn, remote_file, gpg_pubkey_path, ts)
@@ -345,6 +474,7 @@ def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, 
             logger.info(messages.MSG_DOWNLOADING.format(part, local_dst))
             conn.copy_from_target(part, local_dst)
             local_files.append(local_dst)
+            logger.info(messages.MSG_DOWNLOAD_COMPLETED.format(local_dst))
             if "windows" in target["backend_connect"]: conn.run_cmd(f'del /Q "{win_path(part)}"')
             else: conn.run_cmd(f"rm -f {shlex.quote(part)}")
         except Exception as e:
@@ -353,4 +483,5 @@ def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, 
     if post_script:
         logger.info(messages.MSG_RUNNING_POST_SCRIPT)
         conn.execute_script(post_script["path"], post_script["name"], task["name"], "windows" in target["backend_connect"], ts)
+        logger.info(messages.MSG_POST_SCRIPT_COMPLETED)
     return ";".join(local_files)
