@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Optional
 from db import fetch_all, fetch_one, execute
-from config import TZ, DEFAULT_BACKUP_DIR
+from config import TZ, DEFAULT_BACKUP_DIR, BASE_DIR
 import validators
 import messages
 
@@ -325,6 +325,12 @@ def get_due_pending_job(now_dt=None):
             return row
     return None
 
+def resolve_backup_dir(path: str) -> str:
+    raw_path = (path or "").strip() or DEFAULT_BACKUP_DIR
+    if os.path.isabs(raw_path):
+        return raw_path
+    return str(BASE_DIR / raw_path)
+
 def schedule_cron_jobs():
     from croniter import croniter
     logger = _get_logger()
@@ -404,7 +410,7 @@ def run_job_backup(job: dict):
                     f"Шифрование включено, но GPG-ключ не найден или путь пуст: {gpg_pubkey_path!r}"
                 )
 
-        effective_backup_dir = task.get("backup_dir") or DEFAULT_BACKUP_DIR
+        effective_backup_dir = resolve_backup_dir(task.get("backup_dir"))
 
         local_file = runner_mod.run_backup_job(
             task=task,

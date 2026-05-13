@@ -364,21 +364,28 @@ def do_gpg_encrypt(task: dict, conn: Connector, remote_path: str, pubkey_path: s
     is_windows = (conn.target.get("backend_connect") == "local-windows")
     safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
     remote_key = f"{conn.get_tmp_dir()}\\{ts}_{safe_name}.asc" if is_windows else f"{conn.get_tmp_dir()}/{ts}_{safe_name}.asc"
+    result_path = remote_path + ".gpg"
     conn.copy_to_target(pubkey_path, remote_key)
     if is_windows:
         win_key = win_path(remote_key)
         win_file = win_path(remote_path)
-        script = f'gpg --batch --yes --always-trust --encrypt --recipient-file "{win_key}" "{win_file}"'
+        win_result = win_path(result_path)
+        script = f'gpg --batch --yes --always-trust --output "{win_result}" --encrypt --recipient-file "{win_key}" "{win_file}"'
+        verify_cmd = f'if not exist "{win_result}" exit /b 2'
     else:
-        script = f"gpg --batch --yes --always-trust --encrypt --recipient-file {shlex.quote(remote_key)} {shlex.quote(remote_path)}"
+        script = (
+            f"gpg --batch --yes --always-trust --output {shlex.quote(result_path)} "
+            f"--encrypt --recipient-file {shlex.quote(remote_key)} {shlex.quote(remote_path)}"
+        )
+        verify_cmd = f"test -f {shlex.quote(result_path)}"
     logger.info(messages.MSG_RUNNING_GPG)
     conn.run_cmd(script)
+    conn.run_cmd(verify_cmd)
     if is_windows:
         conn.run_cmd(f'del /Q "{win_path(remote_key)}"', check=False)
         conn.run_cmd(f'del /Q "{win_path(remote_path)}"', check=False)
     else:
         conn.run_cmd(f"rm -f {shlex.quote(remote_key)} {shlex.quote(remote_path)}", check=False)
-    result_path = remote_path + ".gpg"
     logger.info(messages.MSG_GPG_COMPLETED.format(result_path))
     return result_path
 

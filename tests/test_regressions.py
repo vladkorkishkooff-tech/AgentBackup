@@ -32,6 +32,9 @@ class CommandRecorder:
     def get_tmp_dir(self):
         return "C:\\Temp" if self.target["backend_connect"] == "local-windows" else "/var/tmp"
 
+    def copy_to_target(self, local_path, remote_path):
+        self.commands.append(f"COPY {local_path} {remote_path}")
+
 
 class TestRegressions(unittest.TestCase):
     def setUp(self):
@@ -194,9 +197,38 @@ class TestRegressions(unittest.TestCase):
 
     def test_gpg_pubkey_deleted_separately_on_windows(self):
         conn = CommandRecorder({"backend_connect": "local-windows"})
-        conn.copy_to_target = lambda s, d: None
         runner.do_gpg_encrypt({"name":"t", "encrypt": 1}, conn, "C:\\A", "C:\\K", "ts")
         self.assertTrue(any("del /Q" in str(c) and "ts_t.asc" in str(c) for c in conn.commands))
+
+    def test_gpg_encrypt_uses_explicit_output_and_verifies_windows(self):
+        conn = CommandRecorder({"backend_connect": "local-windows"})
+        result = runner.do_gpg_encrypt({"name":"t", "encrypt": 1}, conn, "C:\\Temp\\a.tar.gz", "C:\\K", "ts")
+        self.assertEqual(result, "C:\\Temp\\a.tar.gz.gpg")
+        self.assertTrue(any(" --output " in str(c) and "a.tar.gz.gpg" in str(c) for c in conn.commands))
+        self.assertTrue(any(str(c).startswith("if not exist") and "a.tar.gz.gpg" in str(c) for c in conn.commands))
+
+    def test_gpg_encrypt_uses_explicit_output_and_verifies_linux(self):
+        conn = CommandRecorder({"backend_connect": "local-linux-cp"})
+        result = runner.do_gpg_encrypt({"name":"t", "encrypt": 1}, conn, "/tmp/a.tar.gz", "/k", "ts")
+        self.assertEqual(result, "/tmp/a.tar.gz.gpg")
+        self.assertTrue(any("--output /tmp/a.tar.gz.gpg" in str(c) for c in conn.commands))
+        self.assertTrue(any(str(c) == "test -f /tmp/a.tar.gz.gpg" for c in conn.commands))
+
+    def test_relative_backup_dir_resolves_to_project_backup_dir(self):
+        target_id = db.execute(
+            "INSERT INTO target (name, active, backend_copy, backend_connect) VALUES (?,?,?,?)",
+            ("rel", 1, "tar", "local-linux-cp"),
+        )
+        src = Path(self.tmp.name) / "src"
+        src.mkdir()
+        task_id = db.execute(
+            "INSERT INTO task (name, target_id, active, include, incremental, encrypt, upd, split, backup_dir) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("rel_task", target_id, 1, str(src), 0, 0, 0, 0, "backup"),
+        )
+        job_id = services.create_job(task_id)
+        with mock.patch("runner.run_backup_job", return_value="ok") as run:
+            services.run_job_backup(services.get_job(job_id))
+        self.assertEqual(run.call_args.kwargs["backup_dir"], str(services.BASE_DIR / "backup"))
 
     def test_cancel_invalid_jobs_cancels_missing_task(self):
         db.execute("PRAGMA foreign_keys = OFF")
