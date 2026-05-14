@@ -35,12 +35,13 @@ class TestSplitVerification(unittest.TestCase):
 
         # Вызываем do_split
         # split_size_mb=1 (чтобы логика сработала, хотя мы мокаем результат)
+        import shlex
         actual_parts = do_split(mock_conn, self.archive, 1)
 
         self.assertEqual(len(actual_parts), 5)
         self.assertEqual(actual_parts, sorted(expected_parts))
-        mock_conn.run_cmd.assert_any_call(f"split -b 1000000 -a 3 '{self.archive}' '{self.archive}.split_tmp_'")
-        mock_conn.run_cmd.assert_any_call(f"ls -1 '{parts_prefix}'*")
+        mock_conn.run_cmd.assert_any_call(f"split -b 1000000 -a 3 {shlex.quote(self.archive)} {shlex.quote(self.archive + '.split_tmp_')}")
+        mock_conn.run_cmd.assert_any_call(f"ls -1 {shlex.quote(parts_prefix)}*")
 
 if __name__ == "__main__":
     unittest.main()

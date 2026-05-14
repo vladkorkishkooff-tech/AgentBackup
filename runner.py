@@ -6,11 +6,25 @@ import datetime
 import logging
 import traceback
 import re
+import sys
 from typing import Dict, List, Optional, Tuple
 
 import messages
 
 logger = logging.getLogger("agent.runner")
+
+
+def q_local(arg: str) -> str:
+    """Экранирование аргумента для локальной ОС (где запущен агент)."""
+    if os.name == 'nt':
+        if not arg:
+            return '""'
+        if '"' not in arg and ' ' not in arg and '(' not in arg and ')' not in arg:
+            return arg
+        # Для Windows cmd.exe надежнее всего двойные кавычки. 
+        # Внутренние кавычки в путях на Windows встречаются крайне редко, но если есть - удваиваем.
+        return '"' + arg.replace('"', '""') + '"'
+    return shlex.quote(arg)
 
 
 # ==========================================
@@ -194,7 +208,7 @@ class SSHConnector(Connector):
         if success_codes is None:
             success_codes = [0]
         ssh_opts = self.target.get("ssh_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
+        key_part = f"-i {q_local(self.ssh_key)}" if self.ssh_key else ""
         full_ssh = f"ssh {ssh_opts} {key_part} -p {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip} {shlex.quote(cmd)}"
         return _run_cmd_impl(full_ssh, shell=True, check=check, success_codes=success_codes)
 
@@ -204,15 +218,15 @@ class SSHSCPConnector(SSHConnector):
 
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("scp_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
-        cmd = f"scp {opts} -O {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {shlex.quote(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
+        key_part = f"-i {q_local(self.ssh_key)}" if self.ssh_key else ""
+        cmd = f"scp {opts} -O {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {q_local(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
         logger.info(f"[SSHSCP] CP TO: {cmd}")
         _run_cmd_impl(cmd, shell=True, check=True)
 
     def copy_from_target(self, remote_path: str, local_path: str):
         opts = self.target.get("scp_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
-        cmd = f"scp {opts} -O {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
+        key_part = f"-i {q_local(self.ssh_key)}" if self.ssh_key else ""
+        cmd = f"scp {opts} -O {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {q_local(local_path)}"
         logger.info(f"[SSHSCP] CP FROM: {cmd}")
         _run_cmd_impl(cmd, shell=True, check=True)
 
@@ -220,21 +234,31 @@ class SSHSCPConnector(SSHConnector):
 class SSHSFTPConnector(SSHConnector):
     """SFTP-коннектор: команды копирования выполняются напрямую (без SSH-обёртки базового run_cmd)."""
 
-    def copy_to_target(self, local_path: str, remote_path: str):
+    def _run_sftp_batch(self, batch_cmd: str):
         opts = self.target.get("sftp_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
+        key_part = f"-i {q_local(self.ssh_key)}" if self.ssh_key else ""
+        sftp_full_cmd = f"sftp {opts} {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
+        
+        logger.info(f"SFTP BATCH: {batch_cmd}")
+        # На Windows echo pipe работает плохо с кавычками, поэтому используем stdin напрямую через Popen
+        kwargs = {"shell": True, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "stdin": subprocess.PIPE, "text": True}
+        if os.name == 'nt':
+            kwargs["encoding"] = "cp866" # sftp на Windows может ожидать этого
+        
+        proc = subprocess.Popen(sftp_full_cmd, **kwargs)
+        stdout, stderr = proc.communicate(input=batch_cmd + "\nbye\n")
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, sftp_full_cmd, stdout, stderr)
+
+    def copy_to_target(self, local_path: str, remote_path: str):
         batch = f"put {shlex.quote(local_path)} {shlex.quote(remote_path)}"
-        cmd = f"echo {shlex.quote(batch)} | sftp {opts} {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
-        logger.info(f"[SSHSFTP] CP TO: {cmd}")
-        _run_cmd_impl(cmd, shell=True, check=True)
+        logger.info(f"[SSHSFTP] CP TO: {local_path} -> {remote_path}")
+        self._run_sftp_batch(batch)
 
     def copy_from_target(self, remote_path: str, local_path: str):
-        opts = self.target.get("sftp_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
         batch = f"get {shlex.quote(remote_path)} {shlex.quote(local_path)}"
-        cmd = f"echo {shlex.quote(batch)} | sftp {opts} {key_part} -P {self.port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new {self.target['user']}@{self.ip}"
-        logger.info(f"[SSHSFTP] CP FROM: {cmd}")
-        _run_cmd_impl(cmd, shell=True, check=True)
+        logger.info(f"[SSHSFTP] CP FROM: {remote_path} -> {local_path}")
+        self._run_sftp_batch(batch)
 
 
 class SSHRsyncConnector(SSHConnector):
@@ -242,19 +266,21 @@ class SSHRsyncConnector(SSHConnector):
 
     def copy_to_target(self, local_path: str, remote_path: str):
         opts = self.target.get("rsync_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
+        key_part = f"-i {q_local(self.ssh_key)}" if self.ssh_key else ""
         ssh_opts = self.target.get("ssh_opts") or ""
+        # Внутри rsync -e нужно экранировать команду ssh. 
+        # Это сложный случай, так как кавычки вкладываются.
         ssh_cmd = f"ssh {ssh_opts} -p {self.port} {key_part} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-        cmd = f"rsync -av {opts} -e {shlex.quote(ssh_cmd)} {shlex.quote(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
+        cmd = f"rsync -av {opts} -e {shlex.quote(ssh_cmd)} {q_local(local_path)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)}"
         logger.info(f"[SSHRsync] CP TO: {cmd}")
         _run_cmd_impl(cmd, shell=True, check=True)
 
     def copy_from_target(self, remote_path: str, local_path: str):
         opts = self.target.get("rsync_opts") or ""
-        key_part = f"-i {shlex.quote(self.ssh_key)}" if self.ssh_key else ""
+        key_part = f"-i {q_local(self.ssh_key)}" if self.ssh_key else ""
         ssh_opts = self.target.get("ssh_opts") or ""
         ssh_cmd = f"ssh {ssh_opts} -p {self.port} {key_part} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-        cmd = f"rsync -av {opts} -e {shlex.quote(ssh_cmd)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {shlex.quote(local_path)}"
+        cmd = f"rsync -av {opts} -e {shlex.quote(ssh_cmd)} {self.target['user']}@{self.ip}:{shlex.quote(remote_path)} {q_local(local_path)}"
         logger.info(f"[SSHRsync] CP FROM: {cmd}")
         _run_cmd_impl(cmd, shell=True, check=True)
 

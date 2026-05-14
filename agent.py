@@ -81,8 +81,8 @@ def agent_loop():
                 logger.info(
                     "Сразу следующая проверка pending (без ожидания интервала). "
                     "Локальное время: %s | UTC: %s",
-                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    services.local_now().strftime("%Y-%m-%d %H:%M:%S"),
+                    services.utc_now().strftime("%Y-%m-%d %H:%M:%S"),
                 )
                 continue
             else:
@@ -91,8 +91,8 @@ def agent_loop():
         if AGENT_MODE == "ONETIME":
             break
 
-        next_wake_local = datetime.datetime.now() + datetime.timedelta(seconds=AGENT_POLL_INTERVAL_SECONDS)
-        next_wake_utc = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=AGENT_POLL_INTERVAL_SECONDS)
+        next_wake_local = services.local_now() + datetime.timedelta(seconds=AGENT_POLL_INTERVAL_SECONDS)
+        next_wake_utc = services.utc_now() + datetime.timedelta(seconds=AGENT_POLL_INTERVAL_SECONDS)
         logger.info(
             messages.MSG_NEXT_WAKE.format(next_wake_local.strftime("%Y-%m-%d %H:%M:%S"))
             + " | UTC: "

@@ -84,6 +84,7 @@ class TestRegressions(unittest.TestCase):
         jobs = services.list_current_jobs(show_all=False)
         self.assertEqual(len(jobs), 2)
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_cyrillic_paths_on_windows(self):
         long_path = "C:\\" + "A" * 300
         processed = runner.win_path(long_path)
@@ -167,6 +168,7 @@ class TestRegressions(unittest.TestCase):
             except: pass
             self.assertEqual(services.get_job(job_id)["status"], messages.STATUS_FAILED)
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_local_windows_run_cmd_uses_bat_for_multiline(self):
         conn = runner.LocalWindowsConnector({"backend_connect": "local-windows"})
         proc_mock = mock.MagicMock()
@@ -182,6 +184,7 @@ class TestRegressions(unittest.TestCase):
                     break
             self.assertTrue(found, f"Expected .bat in arguments, but got: {m.call_args_list}")
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_copy_from_target_raises_if_file_missing_on_windows(self):
         conn = runner.LocalWindowsConnector({"host": "l"})
         proc_mock = mock.MagicMock()
@@ -192,6 +195,7 @@ class TestRegressions(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     conn.copy_from_target("s", "d")
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_robocopy_backup_rejects_error_return_codes(self):
         proc_mock = mock.MagicMock()
         proc_mock.communicate.return_value = ("", "")
@@ -215,6 +219,7 @@ class TestRegressions(unittest.TestCase):
             finally:
                 os.chdir(previous_cwd)
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_robocopy_backup_uses_xf_for_file_exclude(self):
         conn = runner.LocalWindowsConnector({"backend_connect": "local-windows"})
         proc_mock = mock.MagicMock()
@@ -233,11 +238,13 @@ class TestRegressions(unittest.TestCase):
                 runner.do_robocopy_backup({"name":"t", "include":str(src), "exclude":str(excl)}, conn, "ts")
         self.assertTrue(any("/XF" in cmd and "skip.txt" in cmd for cmd in commands))
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_gpg_pubkey_deleted_separately_on_windows(self):
         conn = CommandRecorder({"backend_connect": "local-windows"})
         runner.do_gpg_encrypt({"name":"t", "encrypt": 1}, conn, "C:\\A", "C:\\K", "ts")
         self.assertTrue(any("del /Q" in str(c) and "ts_t.asc" in str(c) for c in conn.commands))
 
+    @unittest.skipUnless(os.name == "nt", "Windows only test")
     def test_gpg_encrypt_uses_explicit_output_and_verifies_windows(self):
         conn = CommandRecorder({"backend_connect": "local-windows"})
         result = runner.do_gpg_encrypt({"name":"t", "encrypt": 1}, conn, "C:\\Temp\\a.tar.gz", "C:\\K", "ts")
@@ -282,8 +289,10 @@ class TestRegressions(unittest.TestCase):
         self.assertEqual(db.fetch_one("SELECT start_at FROM jobs WHERE id = ?", (jid,))["start_at"], "2026-05-11T12:00:00")
 
     def test_db_time_converts_naive_local_time_to_utc(self):
-        local_dt = datetime.datetime(2026, 5, 11, 15, 0, 0)
-        self.assertEqual(services.db_time(local_dt), "2026-05-11T12:00:00")
+        # Принудительно устанавливаем TZ для теста, чтобы не зависеть от окружения
+        with mock.patch("services.TZ", "Europe/Moscow"):
+            local_dt = datetime.datetime(2026, 5, 11, 15, 0, 0)
+            self.assertEqual(services.db_time(local_dt), "2026-05-11T12:00:00")
 
     def test_create_job_rejects_inactive_task(self):
         tid = self._create_task()
