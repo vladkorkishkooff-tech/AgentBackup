@@ -289,16 +289,61 @@ def write_remote_int(conn: Connector, path: str, val: int):
 def shell_cmd(command: str) -> str:
     return f"bash -lc {shlex.quote(command)}"
 
+def safe_task_name(name: str) -> str:
+    return str(name)
+
+def _split_paths(value: str) -> List[str]:
+    return [item.strip() for item in (value or "").split(";") if item.strip()]
+
+def _prepare_incremental_state(conn: Connector, tmp_dir: str, safe_name: str, ts: str) -> dict:
+    snar_path = f"{tmp_dir}/{safe_name}.snar"
+    inc_count_path = f"{tmp_dir}/{safe_name}_inc_count"
+    state = {
+        "snar_path": snar_path,
+        "inc_count_path": inc_count_path,
+        "snar_backup": f"{tmp_dir}/{ts}_{safe_name}.snar.bak",
+        "inc_count_backup": f"{tmp_dir}/{ts}_{safe_name}_inc_count.bak",
+        "snar_existed": conn.run_cmd(f"test -f {shlex.quote(snar_path)}", check=False).returncode == 0,
+        "inc_count_existed": conn.run_cmd(f"test -f {shlex.quote(inc_count_path)}", check=False).returncode == 0,
+    }
+    if state["snar_existed"]:
+        conn.run_cmd(f"cp {shlex.quote(snar_path)} {shlex.quote(state['snar_backup'])}")
+    if state["inc_count_existed"]:
+        conn.run_cmd(f"cp {shlex.quote(inc_count_path)} {shlex.quote(state['inc_count_backup'])}")
+    return state
+
+def _cleanup_incremental_state(conn: Connector, state: Optional[dict]):
+    if not state:
+        return
+    conn.run_cmd(
+        f"rm -f {shlex.quote(state['snar_backup'])} {shlex.quote(state['inc_count_backup'])}",
+        check=False,
+    )
+
+def _rollback_incremental_state(conn: Connector, state: Optional[dict]):
+    if not state:
+        return
+    if state["snar_existed"]:
+        conn.run_cmd(f"mv -f {shlex.quote(state['snar_backup'])} {shlex.quote(state['snar_path'])}", check=False)
+    else:
+        conn.run_cmd(f"rm -f {shlex.quote(state['snar_path'])}", check=False)
+    if state["inc_count_existed"]:
+        conn.run_cmd(f"mv -f {shlex.quote(state['inc_count_backup'])} {shlex.quote(state['inc_count_path'])}", check=False)
+    else:
+        conn.run_cmd(f"rm -f {shlex.quote(state['inc_count_path'])}", check=False)
+
 def do_tar_backup(task: dict, conn: Connector, ts: str) -> str:
     tmp_dir = conn.get_tmp_dir()
-    safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
+    safe_name = safe_task_name(task["name"])
     tar_path = f"{tmp_dir}/{ts}_{safe_name}.tar.gz"
-    includes = task.get("include", "").split(";")
-    excludes = task.get("exclude", "").split(";") if task.get("exclude") else []
+    includes = _split_paths(task.get("include", ""))
+    excludes = _split_paths(task.get("exclude", ""))
     inc_part = ""
     if task.get("incremental"):
-        snar_path = f"{tmp_dir}/{safe_name}.snar"
-        inc_count_path = f"{tmp_dir}/{safe_name}_inc_count"
+        state = _prepare_incremental_state(conn, tmp_dir, safe_name, ts)
+        task["_incremental_state"] = state
+        snar_path = state["snar_path"]
+        inc_count_path = state["inc_count_path"]
         current_inc = read_remote_int(conn, inc_count_path)
         if current_inc >= task.get("inc_count", 7):
             conn.run_cmd(f"rm -f {shlex.quote(snar_path)}")
@@ -318,9 +363,9 @@ def do_tar_backup(task: dict, conn: Connector, ts: str) -> str:
 def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
     is_windows = os.name == "nt"
     tmp_dir = conn.get_tmp_dir()
-    safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
-    includes = task.get("include", "").split(";")
-    excludes = task.get("exclude", "").split(";") if task.get("exclude") else []
+    safe_name = safe_task_name(task["name"])
+    includes = _split_paths(task.get("include", ""))
+    excludes = _split_paths(task.get("exclude", ""))
     src_path = includes[0].strip() if includes else ""
     if os.path.isfile(src_path):
         src_dir, file_mask = os.path.split(src_path)
@@ -362,7 +407,7 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
 
 def do_gpg_encrypt(task: dict, conn: Connector, remote_path: str, pubkey_path: str, ts: str) -> str:
     is_windows = (conn.target.get("backend_connect") == "local-windows")
-    safe_name = "".join(c if c.isalnum() else "_" for c in task["name"])
+    safe_name = safe_task_name(task["name"])
     remote_key = f"{conn.get_tmp_dir()}\\{ts}_{safe_name}.asc" if is_windows else f"{conn.get_tmp_dir()}/{ts}_{safe_name}.asc"
     result_path = remote_path + ".gpg"
     conn.copy_to_target(pubkey_path, remote_key)
@@ -428,7 +473,6 @@ def do_split(conn: Connector, remote_path: str, size_mb: int) -> List[str]:
             f.write(script)
         try:
             conn.run_cmd(f'powershell -NoProfile -ExecutionPolicy Bypass -File "{win_path(script_path)}"')
-            conn.run_cmd(f'del /Q "{win_path(remote_path)}"')
         finally:
             if os.path.exists(script_path):
                 try:
@@ -448,47 +492,73 @@ def do_split(conn: Connector, remote_path: str, size_mb: int) -> List[str]:
             "done"
         )
         conn.run_cmd(f"sh -c {shlex.quote(rename_script)}")
-        conn.run_cmd(f"rm -f {shlex.quote(remote_path)}")
     parts = []
     if is_windows:
         parent, base = os.path.dirname(remote_path), os.path.basename(parts_prefix)
         for f in os.listdir(parent):
             if f.startswith(base): parts.append(os.path.join(parent, f))
+        parts = sorted(parts)
+        if not parts:
+            raise RuntimeError(f"Split не создал частей для архива: {remote_path}")
+        for part in parts:
+            if not os.path.isfile(part) or os.path.getsize(part) <= 0:
+                raise FileNotFoundError(f"Часть split не создана или пуста: {part}")
+        conn.run_cmd(f'del /Q "{win_path(remote_path)}"')
     else:
         res = conn.run_cmd(f"ls -1 {shlex.quote(parts_prefix)}*")
         for line in res.stdout.splitlines():
             if line.strip(): parts.append(line.strip())
+        parts = sorted(parts)
+        if not parts:
+            raise RuntimeError(f"Split не создал частей для архива: {remote_path}")
+        for part in parts:
+            conn.run_cmd(f"test -s {shlex.quote(part)}")
+        conn.run_cmd(f"rm -f {shlex.quote(remote_path)}")
     logger.info(messages.MSG_SPLIT_COMPLETED.format(len(parts)))
-    return sorted(parts)
+    return parts
 
 def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, gpg_pubkey_path=None, backup_dir=None) -> str:
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     conn = get_connector(target)
-    if pre_script:
-        logger.info(messages.MSG_RUNNING_PRE_SCRIPT)
-        conn.execute_script(pre_script["path"], pre_script["name"], task["name"], "windows" in target["backend_connect"], ts)
-        logger.info(messages.MSG_PRE_SCRIPT_COMPLETED)
-    if target["backend_copy"] == "robocopy-tar": remote_file = do_robocopy_backup(task, conn, ts)
-    else: remote_file = do_tar_backup(task, conn, ts)
-    if task.get("encrypt") and gpg_pubkey_path: remote_file = do_gpg_encrypt(task, conn, remote_file, gpg_pubkey_path, ts)
-    parts = [remote_file]
-    if task.get("split") and task.get("split_size_mb10"): parts = do_split(conn, remote_file, task["split_size_mb10"])
-    if not os.path.exists(backup_dir): os.makedirs(backup_dir, exist_ok=True)
-    local_files = []
-    for part in parts:
-        local_dst = os.path.join(backup_dir, os.path.basename(part))
-        try:
-            logger.info(messages.MSG_DOWNLOADING.format(part, local_dst))
-            conn.copy_from_target(part, local_dst)
-            local_files.append(local_dst)
-            logger.info(messages.MSG_DOWNLOAD_COMPLETED.format(local_dst))
+    completed = False
+    try:
+        if pre_script:
+            logger.info(messages.MSG_RUNNING_PRE_SCRIPT)
+            conn.execute_script(pre_script["path"], pre_script["name"], task["name"], "windows" in target["backend_connect"], ts)
+            logger.info(messages.MSG_PRE_SCRIPT_COMPLETED)
+        if target["backend_copy"] == "robocopy-tar": remote_file = do_robocopy_backup(task, conn, ts)
+        else: remote_file = do_tar_backup(task, conn, ts)
+        if task.get("encrypt") and gpg_pubkey_path: remote_file = do_gpg_encrypt(task, conn, remote_file, gpg_pubkey_path, ts)
+        parts = [remote_file]
+        if task.get("split") and task.get("split_size_mb10"): parts = do_split(conn, remote_file, task["split_size_mb10"])
+        if not parts:
+            raise RuntimeError("Не найдено файлов для загрузки после создания архива.")
+        if not os.path.exists(backup_dir): os.makedirs(backup_dir, exist_ok=True)
+        local_files = []
+        for part in parts:
+            local_dst = os.path.join(backup_dir, os.path.basename(part))
+            try:
+                logger.info(messages.MSG_DOWNLOADING.format(part, local_dst))
+                conn.copy_from_target(part, local_dst)
+                if not os.path.isfile(local_dst) or os.path.getsize(local_dst) <= 0:
+                    raise FileNotFoundError(f"Локальный файл не создан или пуст после загрузки: {local_dst}")
+                local_files.append(local_dst)
+                logger.info(messages.MSG_DOWNLOAD_COMPLETED.format(local_dst))
+            except Exception as e:
+                logger.error(f"Error downloading {part}: {e}")
+                raise
+        if post_script:
+            logger.info(messages.MSG_RUNNING_POST_SCRIPT)
+            conn.execute_script(post_script["path"], post_script["name"], task["name"], "windows" in target["backend_connect"], ts)
+            logger.info(messages.MSG_POST_SCRIPT_COMPLETED)
+        for part in parts:
             if "windows" in target["backend_connect"]: conn.run_cmd(f'del /Q "{win_path(part)}"')
             else: conn.run_cmd(f"rm -f {shlex.quote(part)}")
-        except Exception as e:
-            logger.error(f"Error downloading {part}: {e}")
-            raise
-    if post_script:
-        logger.info(messages.MSG_RUNNING_POST_SCRIPT)
-        conn.execute_script(post_script["path"], post_script["name"], task["name"], "windows" in target["backend_connect"], ts)
-        logger.info(messages.MSG_POST_SCRIPT_COMPLETED)
-    return ";".join(local_files)
+        completed = True
+        return ";".join(local_files)
+    finally:
+        state = task.get("_incremental_state")
+        if completed:
+            _cleanup_incremental_state(conn, state)
+        else:
+            _rollback_incremental_state(conn, state)

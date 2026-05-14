@@ -54,6 +54,11 @@ def validate_task(data: dict, target_row: Optional[dict] = None):
     errors = []
     if not data.get("name"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("name"))
+    else:
+        name = str(data.get("name"))
+        invalid_filename_chars = set('<>:"/\\|?*')
+        if name != name.strip() or any(ch in invalid_filename_chars or ord(ch) < 32 for ch in name):
+            errors.append("Имя конфигурации должно быть безопасным именем файла без служебных символов.")
     if not data.get("target_id"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("target_id"))
     if not data.get("include"):
@@ -91,11 +96,6 @@ def validate_task(data: dict, target_row: Optional[dict] = None):
 
         if target["backend_connect"] == "local-windows" and data.get("incremental"):
             errors.append("Инкрементное резервное копирование (incremental) не работает с local-windows.")
-
-    if data.get("encrypt"):
-        gpg = data.get("gpg_key")
-        if not gpg or not str(gpg).strip():
-            errors.append("Если включено шифрование, необходимо указать GPG-ключ.")
 
     if data.get("incremental"):
         try:

@@ -6,10 +6,22 @@ import logging
 import re
 from pathlib import Path
 from typing import Optional
-from db import fetch_all, fetch_one, execute
+from db import fetch_all, fetch_one, execute, execute_rowcount
 from config import TZ, DEFAULT_BACKUP_DIR, BASE_DIR
 import validators
 import messages
+
+TARGET_FIELDS = {
+    "name", "description", "host", "user", "port", "ssh_key_id", "active",
+    "backend_copy", "backend_connect", "ssh_opts", "rsync_opts", "sftp_opts",
+    "scp_opts", "cp_opts", "robocopy_opts",
+}
+TASK_FIELDS = {
+    "name", "description", "target_id", "active", "pre_script_id",
+    "post_script_id", "cron", "include", "exclude", "incremental",
+    "inc_count", "encrypt", "gpg_key", "backup_dir", "split",
+    "split_size_mb10",
+}
 
 def _get_logger():
     for base_name in ("backup", "agent"):
@@ -57,7 +69,7 @@ def db_time(dt: Optional[datetime.datetime] = None) -> str:
     if dt is None:
         return utc_now().isoformat()
     if dt.tzinfo is None:
-        return dt.isoformat()
+        return to_utc(dt).isoformat()
     return to_utc(dt).isoformat()
 
 def to_local(dt: datetime.datetime):
@@ -143,7 +155,36 @@ def list_targets():
 def get_target(target_id: int):
     return fetch_one("SELECT * FROM target WHERE id = ?", (target_id,))
 
+def _reject_unknown_fields(data: dict, allowed_fields: set, entity_name: str):
+    unknown = sorted(set(data) - allowed_fields - {"id", "upd"})
+    if unknown:
+        raise ValueError(f"Недопустимые поля для {entity_name}: {', '.join(unknown)}")
+
+def _clean_payload(data: dict, allowed_fields: set, entity_name: str, expected_id=None) -> dict:
+    _reject_unknown_fields(data, allowed_fields, entity_name)
+    cleaned = {k: v for k, v in data.items() if k in allowed_fields}
+    if "id" in data:
+        if expected_id is None:
+            raise ValueError("Нельзя задавать id записи вручную.")
+        try:
+            same_id = int(data["id"]) == int(expected_id)
+        except (TypeError, ValueError):
+            same_id = False
+        if not same_id:
+            raise ValueError("Нельзя изменять id записи.")
+    return cleaned
+
+def _normalize_target_payload(data: dict) -> dict:
+    normalized = dict(data)
+    if str(normalized.get("backend_connect") or "").startswith("local-"):
+        normalized["host"] = None
+        normalized["user"] = None
+        normalized["port"] = None
+        normalized["ssh_key_id"] = None
+    return normalized
+
 def create_target(data: dict):
+    data = _normalize_target_payload(_clean_payload(data, TARGET_FIELDS, "хоста"))
     errors = validators.validate_target(data)
     if data.get("ssh_key_id") and not get_ssh_key(int(data["ssh_key_id"])):
         errors.append("SSH-ключ не найден.")
@@ -162,13 +203,16 @@ def update_target(target_id: int, data: dict):
     current = get_target(target_id)
     if not current:
         raise ValueError("Хост не найден.")
+    data = _clean_payload(data, TARGET_FIELDS, "хоста", expected_id=target_id)
     merged = dict(current)
     merged.update(data)
+    merged = _normalize_target_payload(merged)
     errors = validators.validate_target(merged)
     if merged.get("ssh_key_id") and not get_ssh_key(int(merged["ssh_key_id"])):
         errors.append("SSH-ключ не найден.")
     if errors:
         raise ValueError("; ".join(errors))
+    data = {key: merged.get(key) for key in TARGET_FIELDS if key in data or key in ("host", "user", "port", "ssh_key_id")}
     cols = list(data.keys())
     vals = list(data.values())
     set_clause = ", ".join([f"{c} = ?" for c in cols])
@@ -191,6 +235,7 @@ def get_task(task_id: int):
     return fetch_one("SELECT * FROM task WHERE id = ?", (task_id,))
 
 def create_task(data: dict):
+    data = _clean_payload(data, TASK_FIELDS, "конфигурации")
     target = get_target(data.get("target_id")) if data.get("target_id") else None
     errors = validators.validate_task(data, target)
     if data.get("target_id") and not target:
@@ -214,6 +259,7 @@ def update_task(task_id: int, data: dict):
     current = get_task(task_id)
     if not current:
         raise ValueError("Конфигурация не найдена.")
+    data = _clean_payload(data, TASK_FIELDS, "конфигурации", expected_id=task_id)
     merged = dict(current)
     merged.update(data)
     target = get_target(merged.get("target_id")) if merged.get("target_id") else None
@@ -278,6 +324,30 @@ def create_job(task_id: int, start_at_dt=None):
     _get_logger().info("Создано задание: id=%s task_id=%s start_at=%s", row_id, task_id, start_at)
     return row_id
 
+def create_cron_job_if_absent(task_id: int, start_at_dt) -> bool:
+    start_at = db_time(start_at_dt)
+    inserted = execute_rowcount(
+        """
+        INSERT INTO jobs (task_id, start_at, status)
+        SELECT ?, ?, ?
+        WHERE NOT EXISTS (
+            SELECT 1 FROM jobs
+            WHERE task_id = ? AND status IN (?, ?)
+        )
+        """,
+        (
+            task_id,
+            start_at,
+            messages.STATUS_PENDING,
+            task_id,
+            messages.STATUS_PENDING,
+            messages.STATUS_PROCESSING,
+        ),
+    )
+    if inserted:
+        _get_logger().info("Создано cron-задание: task_id=%s start_at=%s", task_id, start_at)
+    return inserted == 1
+
 def cancel_job(job_id: int):
     execute("UPDATE jobs SET status = ?, end_at = ? WHERE id = ?", (messages.STATUS_CANCELLED, utc_now().isoformat(), job_id))
     _get_logger().info("Задание отменено: id=%s", job_id)
@@ -336,20 +406,15 @@ def schedule_cron_jobs():
     logger = _get_logger()
     active_cron_tasks = fetch_all("SELECT * FROM task WHERE active = 1 AND cron IS NOT NULL AND cron != ''")
     for t in active_cron_tasks:
-        # Check if there is already a pending or processing job for this task
-        existing = fetch_one("SELECT id FROM jobs WHERE task_id = ? AND status IN (?, ?) LIMIT 1", 
-                             (t["id"], messages.STATUS_PENDING, messages.STATUS_PROCESSING))
-        if not existing:
-            # Parse cron relative to LOCAL time
-            local_dt = local_now()
-            try:
-                cron = croniter(t["cron"], local_dt)
-                next_run_local = cron.get_next(datetime.datetime)
-                next_run_utc = to_utc(next_run_local)
-                create_job(t["id"], next_run_utc)
+        local_dt = local_now()
+        try:
+            cron = croniter(t["cron"], local_dt)
+            next_run_local = cron.get_next(datetime.datetime)
+            next_run_utc = to_utc(next_run_local)
+            if create_cron_job_if_absent(t["id"], next_run_utc.replace(tzinfo=datetime.timezone.utc)):
                 logger.info(messages.MSG_CRON_SCHEDULED.format(t["id"], next_run_utc.isoformat()))
-            except Exception as exc:
-                logger.error(messages.MSG_CRON_FAILED.format(t["id"], t["cron"]), exc_info=True)
+        except Exception as exc:
+            logger.error(messages.MSG_CRON_FAILED.format(t["id"], t["cron"]), exc_info=True)
 
 
 def run_job_backup(job: dict):
@@ -361,8 +426,14 @@ def run_job_backup(job: dict):
 
     job_id = job["id"]
     logger = _get_logger()
+    claimed = execute_rowcount(
+        "UPDATE jobs SET status = ? WHERE id = ? AND status = ?",
+        (messages.STATUS_PROCESSING, job_id, messages.STATUS_PENDING),
+    )
+    if claimed != 1:
+        logger.info("Задание %s пропущено: оно уже не находится в статусе pending.", job_id)
+        return
     logger.info(messages.MSG_JOB_START.format(job_id))
-    execute("UPDATE jobs SET status = ? WHERE id = ?", (messages.STATUS_PROCESSING, job_id))
 
     try:
         task_row = fetch_one("SELECT * FROM task WHERE id = ?", (job["task_id"],))

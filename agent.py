@@ -49,6 +49,8 @@ def configure_from_args(argv=None):
     parser.add_argument("--mode", choices=("POLL", "ONETIME", "poll", "onetime"), default=AGENT_MODE)
     parser.add_argument("--poll-interval", type=int, default=AGENT_POLL_INTERVAL_SECONDS)
     args = parser.parse_args(argv)
+    if args.poll_interval <= 0:
+        parser.error("--poll-interval должен быть положительным числом секунд")
     AGENT_MODE = args.mode.upper()
     AGENT_POLL_INTERVAL_SECONDS = args.poll_interval
 
@@ -76,14 +78,13 @@ def agent_loop():
                     process_job(due_job)
                 except Exception as e:
                     logger.error("Критическая ошибка при обработке задания %s: %s", due_job.get("id"), e, exc_info=True)
-                if AGENT_MODE != "ONETIME":
-                    logger.info(
-                        "Сразу следующая проверка pending (без ожидания интервала). "
-                        "Локальное время: %s | UTC: %s",
-                        datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-                    )
-                    continue
+                logger.info(
+                    "Сразу следующая проверка pending (без ожидания интервала). "
+                    "Локальное время: %s | UTC: %s",
+                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                )
+                continue
             else:
                 logger.info(messages.MSG_NO_DUE_JOB)
 

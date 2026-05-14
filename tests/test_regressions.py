@@ -122,6 +122,29 @@ class TestRegressions(unittest.TestCase):
                             agent.agent_loop()
                 self.assertEqual(mock_run.call_count, 2)
 
+    def test_agent_onetime_processes_all_due_pending_jobs(self):
+        task_id = self._create_task()
+        job1 = services.create_job(task_id)
+        job2 = services.create_job(task_id)
+        import agent
+        processed = []
+        def finish_job(job):
+            processed.append(job["id"])
+            db.execute(
+                "UPDATE jobs SET status = ?, end_at = ? WHERE id = ?",
+                (messages.STATUS_SUCCESS, services.db_time(), job["id"]),
+            )
+        with mock.patch("agent.AGENT_MODE", "ONETIME"):
+            with mock.patch("agent.check_disk_space", return_value=True):
+                with mock.patch("agent.process_job", side_effect=finish_job):
+                    agent.agent_loop()
+        self.assertEqual(processed, [job1, job2])
+
+    def test_agent_rejects_non_positive_poll_interval(self):
+        import agent
+        with self.assertRaises(SystemExit):
+            agent.configure_from_args(["--mode", "ONETIME", "--poll-interval", "0"])
+
     def test_agent_process_job_failure_does_not_crash_agent(self):
         task_id = self._create_task()
         job_id = services.create_job(task_id)
@@ -243,10 +266,22 @@ class TestRegressions(unittest.TestCase):
         jid = services.create_job(tid, aware)
         self.assertEqual(db.fetch_one("SELECT start_at FROM jobs WHERE id = ?", (jid,))["start_at"], "2026-05-11T12:00:00")
 
+    def test_db_time_converts_naive_local_time_to_utc(self):
+        local_dt = datetime.datetime(2026, 5, 11, 15, 0, 0)
+        self.assertEqual(services.db_time(local_dt), "2026-05-11T12:00:00")
+
     def test_create_job_rejects_inactive_task(self):
         tid = self._create_task()
         db.execute("UPDATE task SET active = 0 WHERE id = ?", (tid,))
         with self.assertRaises(ValueError): services.create_job(tid)
+
+    def test_run_job_backup_skips_already_claimed_job(self):
+        tid = self._create_task()
+        jid = services.create_job(tid)
+        db.execute("UPDATE jobs SET status = ? WHERE id = ?", (messages.STATUS_PROCESSING, jid))
+        with mock.patch("runner.run_backup_job") as run:
+            services.run_job_backup(services.get_job(jid))
+        run.assert_not_called()
 
     def test_read_remote_int_does_not_hide_command_failure(self):
         conn = CommandRecorder({"backend_connect":"l"}, {"cat": 1})
@@ -275,12 +310,76 @@ class TestRegressions(unittest.TestCase):
                 runner.do_gpg_encrypt({"name":"t", "encrypt":1}, conn, "C:\\A", "C:\\K", "ts")
 
     def test_split_logic_math_mb_to_bytes(self):
-        conn = mock.MagicMock()
-        with mock.patch("os.listdir", return_value=["a.part000", "a.part001"]):
-            with mock.patch("os.path.exists", return_value=True):
-                runner.do_split(conn, "C:\\a.tar.gz", 10)
-                call_args = conn.run_cmd.call_args_list[0][0][0]
-                self.assertIn("10000000", call_args)
+        conn = CommandRecorder({"backend_connect": "local-linux-cp"})
+        def fake_run(cmd, check=True, success_codes=None):
+            conn.commands.append(cmd)
+            if str(cmd).startswith("ls -1"):
+                return subprocess.CompletedProcess(cmd, 0, "/tmp/a.tar.gz.part000\n/tmp/a.tar.gz.part001\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(conn, "run_cmd", side_effect=fake_run):
+            runner.do_split(conn, "/tmp/a.tar.gz", 10)
+        self.assertTrue(any("10000000" in cmd for cmd in conn.commands))
+
+    def test_split_raises_and_keeps_source_when_no_parts_created_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "a.tar.gz"
+            archive.write_bytes(b"archive")
+            conn = CommandRecorder({"backend_connect": "local-windows"})
+            with mock.patch.object(conn, "get_tmp_dir", return_value=tmp):
+                with self.assertRaises(RuntimeError):
+                    runner.do_split(conn, str(archive), 1)
+            self.assertTrue(archive.exists())
+            self.assertFalse(any(str(cmd).lower().startswith("del") and str(archive) in str(cmd) for cmd in conn.commands))
+
+    def test_split_raises_when_linux_parts_list_empty(self):
+        conn = CommandRecorder({"backend_connect": "local-linux-cp"})
+        def fake_run(cmd, check=True, success_codes=None):
+            conn.commands.append(cmd)
+            if str(cmd).startswith("ls -1"):
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(conn, "run_cmd", side_effect=fake_run):
+            with self.assertRaises(RuntimeError):
+                runner.do_split(conn, "/tmp/a.tar.gz", 1)
+        self.assertFalse(any(str(cmd).startswith("rm -f /tmp/a.tar.gz") for cmd in conn.commands))
+
+    def test_tar_backup_strips_semicolon_separated_paths(self):
+        conn = CommandRecorder({"backend_connect": "local-linux-cp"})
+        runner.do_tar_backup(
+            {"name": "strip_paths", "include": "/a; /b", "exclude": "/x; /y", "incremental": 0},
+            conn,
+            "ts",
+        )
+        tar_cmd = next(cmd for cmd in conn.commands if "tar --absolute-names" in cmd)
+        self.assertIn("/a /b", tar_cmd)
+        self.assertIn("--exclude=/x --exclude=/y", tar_cmd)
+        self.assertNotIn("' /b'", tar_cmd)
+        self.assertNotIn("' /y'", tar_cmd)
+
+    def test_incremental_state_rolls_back_when_download_fails(self):
+        class FailingDownloadConn(CommandRecorder):
+            def copy_from_target(self, _remote, _local):
+                raise RuntimeError("download failed")
+
+        conn = FailingDownloadConn({"backend_connect": "local-linux-cp"})
+        with tempfile.TemporaryDirectory() as backup_dir:
+            with mock.patch("runner.get_connector", return_value=conn):
+                with self.assertRaises(RuntimeError):
+                    runner.run_backup_job(
+                        task={
+                            "name": "inc_task",
+                            "include": "/src",
+                            "exclude": "",
+                            "incremental": 1,
+                            "inc_count": 5,
+                            "encrypt": 0,
+                            "split": 0,
+                        },
+                        target={"backend_copy": "tar", "backend_connect": "local-linux-cp"},
+                        backup_dir=backup_dir,
+                    )
+        self.assertTrue(any("echo 1 > /var/tmp/inc_task_inc_count" in cmd for cmd in conn.commands))
+        self.assertTrue(any("mv -f" in cmd and "inc_task_inc_count.bak" in cmd for cmd in conn.commands))
 
     def test_schema_does_not_use_sqlite_foreign_keys(self):
         tid = self._create_task()
@@ -402,6 +501,23 @@ class TestRegressions(unittest.TestCase):
     def test_validate_task_missing_name(self):
         errors = validators.validate_task({"target_id":1,"include":"/x"})
         self.assertTrue(any("name" in e.lower() for e in errors))
+
+    def test_validate_task_rejects_unsafe_archive_name(self):
+        errors = validators.validate_task({
+            "name": "bad/name",
+            "target_id": 1,
+            "include": "/x",
+            "active": 1,
+            "incremental": 0,
+            "encrypt": 0,
+            "split": 0,
+        })
+        self.assertTrue(any("безопасным именем файла" in e for e in errors))
+
+    def test_safe_task_name_preserves_dash_and_underscore_for_incremental_state(self):
+        self.assertEqual(runner.safe_task_name("site-prod"), "site-prod")
+        self.assertEqual(runner.safe_task_name("site_prod"), "site_prod")
+        self.assertEqual(runner.safe_task_name("site prod"), "site prod")
 
     def test_validate_task_missing_target_id(self):
         errors = validators.validate_task({"name":"t","include":"/x"})
@@ -568,6 +684,40 @@ class TestRegressions(unittest.TestCase):
         targets = services.list_targets()
         self.assertIsInstance(targets, list)
 
+    def test_update_target_rejects_id_change(self):
+        target_id = db.execute(
+            "INSERT INTO target (name, active, backend_copy, backend_connect) VALUES (?,?,?,?)",
+            ("immutable_id", 1, "tar", "local-linux-cp"),
+        )
+        with self.assertRaises(ValueError):
+            services.update_target(target_id, {"id": target_id + 10, "name": "changed"})
+        self.assertIsNotNone(services.get_target(target_id))
+        self.assertIsNone(services.get_target(target_id + 10))
+
+    def test_create_target_clears_connection_fields_for_local_backend(self):
+        target_id = services.create_target({
+            "name": "local_clean",
+            "description": "",
+            "active": 1,
+            "backend_copy": "tar",
+            "backend_connect": "local-linux-cp",
+            "host": "should-not-stay",
+            "user": "u",
+            "port": 22,
+            "ssh_key_id": None,
+            "ssh_opts": "",
+            "rsync_opts": "",
+            "sftp_opts": "",
+            "scp_opts": "",
+            "cp_opts": "",
+            "robocopy_opts": "",
+        })
+        target = services.get_target(target_id)
+        self.assertIsNone(target["host"])
+        self.assertIsNone(target["user"])
+        self.assertIsNone(target["port"])
+        self.assertIsNone(target["ssh_key_id"])
+
     # --- services: cron ---
 
     def test_schedule_cron_creates_job_for_valid_cron(self):
@@ -577,6 +727,25 @@ class TestRegressions(unittest.TestCase):
         services.schedule_cron_jobs()
         after = len(db.fetch_all("SELECT id FROM jobs WHERE task_id = ?", (tid,)))
         self.assertGreater(after, before)
+
+    def test_schedule_cron_stores_local_cron_as_utc_once(self):
+        tid = self._create_task()
+        db.execute("UPDATE task SET cron = '0 12 * * *' WHERE id = ?", (tid,))
+        fixed_local = datetime.datetime(
+            2026, 5, 11, 10, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=3), "Europe/Moscow")
+        )
+        with mock.patch("services.local_now", return_value=fixed_local):
+            services.schedule_cron_jobs()
+        row = db.fetch_one("SELECT start_at FROM jobs WHERE task_id = ?", (tid,))
+        self.assertEqual(row["start_at"], "2026-05-11T09:00:00")
+
+    def test_create_cron_job_if_absent_is_atomic_for_existing_pending(self):
+        tid = self._create_task()
+        start = datetime.datetime(2026, 5, 11, 12, tzinfo=datetime.timezone.utc)
+        self.assertTrue(services.create_cron_job_if_absent(tid, start))
+        self.assertFalse(services.create_cron_job_if_absent(tid, start))
+        count = db.fetch_one("SELECT COUNT(*) AS c FROM jobs WHERE task_id = ?", (tid,))["c"]
+        self.assertEqual(count, 1)
 
     def test_schedule_cron_no_duplicate_jobs(self):
         tid = self._create_task()
@@ -756,12 +925,80 @@ class TestRegressions(unittest.TestCase):
             with mock.patch("subprocess.Popen", return_value=proc_mock):
                 import tempfile
                 with tempfile.TemporaryDirectory() as backup_dir:
+                    def copy_from_target(_remote, local):
+                        Path(local).write_bytes(b"archive")
+                    mock_conn.copy_from_target.side_effect = copy_from_target
                     result = runner.run_backup_job(
                         task={"name": "j1", "include": "/i", "encrypt": 0, "split": 0},
                         target={"backend_copy": "tar", "backend_connect": "local-linux-cp"},
                         backup_dir=backup_dir
                     )
                     self.assertIsInstance(result, str)
+
+    def test_run_backup_job_fails_if_download_does_not_create_local_file(self):
+        mock_conn = mock.MagicMock()
+        mock_conn.get_tmp_dir.return_value = "/var/tmp"
+        proc_mock = mock.MagicMock()
+        proc_mock.communicate.return_value = ("", "")
+        proc_mock.returncode = 0
+        proc_mock.pid = 999
+        with mock.patch("runner.get_connector", return_value=mock_conn):
+            with mock.patch("subprocess.Popen", return_value=proc_mock):
+                with tempfile.TemporaryDirectory() as backup_dir:
+                    with self.assertRaises(FileNotFoundError):
+                        runner.run_backup_job(
+                            task={"name": "j1", "include": "/i", "encrypt": 0, "split": 0},
+                            target={"backend_copy": "tar", "backend_connect": "local-linux-cp"},
+                            backup_dir=backup_dir
+                        )
+
+    def test_run_backup_job_keeps_remote_parts_until_all_downloads_succeed(self):
+        mock_conn = mock.MagicMock()
+        parts = ["/tmp/a.tar.gz.part000", "/tmp/a.tar.gz.part001"]
+
+        def copy_from_target(remote, local):
+            if remote.endswith("part001"):
+                raise RuntimeError("download failed")
+            Path(local).write_bytes(b"part")
+
+        mock_conn.copy_from_target.side_effect = copy_from_target
+        with tempfile.TemporaryDirectory() as backup_dir:
+            with mock.patch("runner.get_connector", return_value=mock_conn):
+                with mock.patch("runner.do_tar_backup", return_value="/tmp/a.tar.gz"):
+                    with mock.patch("runner.do_split", return_value=parts):
+                        with self.assertRaises(RuntimeError):
+                            runner.run_backup_job(
+                                task={"name": "j1", "include": "/i", "encrypt": 0, "split": 1, "split_size_mb10": 1},
+                                target={"backend_copy": "tar", "backend_connect": "local-linux-cp"},
+                                backup_dir=backup_dir,
+                            )
+
+        commands = [call.args[0] for call in mock_conn.run_cmd.call_args_list]
+        self.assertFalse(any("rm -f /tmp/a.tar.gz.part000" in cmd for cmd in commands))
+        self.assertFalse(any("rm -f /tmp/a.tar.gz.part001" in cmd for cmd in commands))
+
+    def test_run_backup_job_deletes_remote_parts_after_all_downloads_succeed(self):
+        mock_conn = mock.MagicMock()
+        parts = ["/tmp/a.tar.gz.part000", "/tmp/a.tar.gz.part001"]
+
+        def copy_from_target(_remote, local):
+            Path(local).write_bytes(b"part")
+
+        mock_conn.copy_from_target.side_effect = copy_from_target
+        with tempfile.TemporaryDirectory() as backup_dir:
+            with mock.patch("runner.get_connector", return_value=mock_conn):
+                with mock.patch("runner.do_tar_backup", return_value="/tmp/a.tar.gz"):
+                    with mock.patch("runner.do_split", return_value=parts):
+                        result = runner.run_backup_job(
+                            task={"name": "j1", "include": "/i", "encrypt": 0, "split": 1, "split_size_mb10": 1},
+                            target={"backend_copy": "tar", "backend_connect": "local-linux-cp"},
+                            backup_dir=backup_dir,
+                        )
+
+        self.assertIn("part000", result)
+        commands = [call.args[0] for call in mock_conn.run_cmd.call_args_list]
+        self.assertTrue(any("rm -f /tmp/a.tar.gz.part000" in cmd for cmd in commands))
+        self.assertTrue(any("rm -f /tmp/a.tar.gz.part001" in cmd for cmd in commands))
 
     # --- config ---
 

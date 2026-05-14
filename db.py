@@ -147,3 +147,15 @@ def execute(query: str, params: tuple = ()) -> int:
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug(f"[SQL EXECUTE] Last row ID: {cursor.lastrowid}")
     return cursor.lastrowid
+
+def execute_rowcount(query: str, params: tuple = ()) -> int:
+    conn = get_connection()
+    cursor = conn.cursor()
+    logger = _get_logger()
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL EXECUTE_ROWCOUNT] {query} | PARAMS: {params}")
+    cursor.execute(query, params)
+    conn.commit()
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"[SQL EXECUTE_ROWCOUNT] Affected rows: {cursor.rowcount}")
+    return cursor.rowcount
