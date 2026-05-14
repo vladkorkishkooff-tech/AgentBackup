@@ -375,7 +375,7 @@ def do_robocopy_backup(task: dict, conn: Connector, ts: str) -> str:
         recursive_part = "/E"
     out_dir = os.path.join(tmp_dir, f"{ts}_{safe_name}")
     tar_path = f"{out_dir}.tar.gz"
-    if not os.path.exists(out_dir): os.makedirs(out_dir, exist_ok=True)
+    if is_windows and not os.path.exists(out_dir): os.makedirs(out_dir, exist_ok=True)
     xd_part = ""
     xf_part = ""
     if excludes:

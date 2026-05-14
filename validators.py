@@ -11,14 +11,20 @@ def validate_target(data: dict):
     errors = []
     if not data.get("name"):
         errors.append(messages.ERR_FIELD_REQUIRED.format("name"))
+    if "active" not in data or data.get("active") is None or not _is_bool_like(data.get("active")):
+        errors.append("Поле 'active' должно быть заполнено как Да/Нет.")
     
     b_copy = data.get("backend_copy")
     b_conn = data.get("backend_connect")
     
     if not b_copy:
         errors.append(messages.ERR_FIELD_REQUIRED.format("backend_copy"))
+    elif b_copy not in ("tar", "robocopy-tar"):
+        errors.append("Недопустимый backend_copy.")
     if not b_conn:
         errors.append(messages.ERR_FIELD_REQUIRED.format("backend_connect"))
+    elif b_conn not in ("local-windows", "local-linux-cp", "local-linux-rsync", "ssh-linux-scp", "ssh-linux-sftp", "ssh-linux-rsync"):
+        errors.append("Недопустимый backend_connect.")
         
     port = data.get("port")
     if port is not None and port != "":

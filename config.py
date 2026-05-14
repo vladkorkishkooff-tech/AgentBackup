@@ -6,6 +6,20 @@ from pathlib import Path
 # Base paths
 BASE_DIR = Path(__file__).resolve().parent
 
+def _strip_inline_comment(value: str) -> str:
+    in_single = False
+    in_double = False
+    result = []
+    for char in value:
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char == "#" and not in_single and not in_double:
+            break
+        result.append(char)
+    return "".join(result).strip()
+
 def _load_env_file():
     env_path = BASE_DIR / ".env"
     if not env_path.exists():
@@ -17,7 +31,7 @@ def _load_env_file():
                 continue
             key, value = line.split("=", 1)
             key = key.strip()
-            value = value.strip().strip('"').strip("'")
+            value = _strip_inline_comment(value).strip('"').strip("'")
             if key:
                 os.environ.setdefault(key, value)
 

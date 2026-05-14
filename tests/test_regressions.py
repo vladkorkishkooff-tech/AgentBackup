@@ -200,6 +200,21 @@ class TestRegressions(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 runner.do_robocopy_backup({"name":"t", "include":"C:\\I", "exclude":""}, runner.LocalWindowsConnector({"backend_connect":"local-windows"}), "ts")
 
+    def test_robocopy_backup_does_not_create_windows_temp_dir_on_linux(self):
+        if os.name == "nt":
+            self.skipTest("Проверка актуальна только для Linux/Docker окружения")
+        conn = runner.LocalWindowsConnector({"backend_connect": "local-windows"})
+        with tempfile.TemporaryDirectory() as tmp:
+            previous_cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with mock.patch.object(conn, "run_cmd", side_effect=FileNotFoundError("robocopy")):
+                    with self.assertRaises(FileNotFoundError):
+                        runner.do_robocopy_backup({"name": "t", "include": "C:\\I", "exclude": ""}, conn, "ts")
+                self.assertFalse((Path(tmp) / "C:\\Windows\\Temp").exists())
+            finally:
+                os.chdir(previous_cwd)
+
     def test_robocopy_backup_uses_xf_for_file_exclude(self):
         conn = runner.LocalWindowsConnector({"backend_connect": "local-windows"})
         proc_mock = mock.MagicMock()
@@ -467,6 +482,15 @@ class TestRegressions(unittest.TestCase):
     def test_validate_target_missing_backend_connect(self):
         errors = validators.validate_target({"name": "h1", "backend_copy": "tar"})
         self.assertTrue(any("backend_connect" in e.lower() for e in errors))
+
+    def test_validate_target_missing_active(self):
+        errors = validators.validate_target({"name": "h1", "backend_copy": "tar", "backend_connect": "local-linux-cp"})
+        self.assertTrue(any("active" in e.lower() for e in errors))
+
+    def test_validate_target_invalid_backend_values(self):
+        errors = validators.validate_target({"name": "h1", "active": 1, "backend_copy": "bad", "backend_connect": "bad"})
+        self.assertTrue(any("backend_copy" in e for e in errors))
+        self.assertTrue(any("backend_connect" in e for e in errors))
 
     def test_validate_tar_with_local_windows_rejected(self):
         errors = validators.validate_target({"name":"h","backend_copy":"tar","backend_connect":"local-windows"})
@@ -1038,6 +1062,11 @@ class TestRegressions(unittest.TestCase):
         import logging
         logger = setup_logging("test_logger", "test.log")
         self.assertIsInstance(logger, logging.Logger)
+
+    def test_env_inline_comment_stripping(self):
+        import config
+        self.assertEqual(config._strip_inline_comment("POLL # or ONETIME"), "POLL")
+        self.assertEqual(config._strip_inline_comment("'value # keep' # drop"), "'value # keep'")
 
 
 if __name__ == "__main__":
