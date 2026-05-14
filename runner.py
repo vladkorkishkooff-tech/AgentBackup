@@ -547,13 +547,13 @@ def run_backup_job(task: dict, target: dict, pre_script=None, post_script=None, 
             except Exception as e:
                 logger.error(f"Error downloading {part}: {e}")
                 raise
+        for part in parts:
+            if "windows" in target["backend_connect"]: conn.run_cmd(f'del /Q "{win_path(part)}"')
+            else: conn.run_cmd(f"rm -f {shlex.quote(part)}")
         if post_script:
             logger.info(messages.MSG_RUNNING_POST_SCRIPT)
             conn.execute_script(post_script["path"], post_script["name"], task["name"], "windows" in target["backend_connect"], ts)
             logger.info(messages.MSG_POST_SCRIPT_COMPLETED)
-        for part in parts:
-            if "windows" in target["backend_connect"]: conn.run_cmd(f'del /Q "{win_path(part)}"')
-            else: conn.run_cmd(f"rm -f {shlex.quote(part)}")
         completed = True
         return ";".join(local_files)
     finally:

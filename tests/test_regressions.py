@@ -1000,6 +1000,31 @@ class TestRegressions(unittest.TestCase):
         self.assertTrue(any("rm -f /tmp/a.tar.gz.part000" in cmd for cmd in commands))
         self.assertTrue(any("rm -f /tmp/a.tar.gz.part001" in cmd for cmd in commands))
 
+    def test_run_backup_job_deletes_remote_archive_before_post_script(self):
+        mock_conn = mock.MagicMock()
+
+        def copy_from_target(_remote, local):
+            Path(local).write_bytes(b"archive")
+
+        mock_conn.copy_from_target.side_effect = copy_from_target
+        with tempfile.TemporaryDirectory() as backup_dir:
+            with mock.patch("runner.get_connector", return_value=mock_conn):
+                with mock.patch("runner.do_tar_backup", return_value="/tmp/a.tar.gz"):
+                    runner.run_backup_job(
+                        task={"name": "j1", "include": "/i", "encrypt": 0, "split": 0},
+                        target={"backend_copy": "tar", "backend_connect": "local-linux-cp"},
+                        post_script={"name": "after.sh", "path": "/tmp/after.sh"},
+                        backup_dir=backup_dir,
+                    )
+
+        calls = mock_conn.mock_calls
+        delete_idx = next(
+            i for i, call in enumerate(calls)
+            if call[0] == "run_cmd" and call.args and "rm -f /tmp/a.tar.gz" in call.args[0]
+        )
+        post_idx = next(i for i, call in enumerate(calls) if call[0] == "execute_script")
+        self.assertLess(delete_idx, post_idx)
+
     # --- config ---
 
     def test_config_defaults(self):
