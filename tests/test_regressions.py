@@ -908,6 +908,40 @@ class TestRegressions(unittest.TestCase):
             self.assertIn("-o ProxyJump=bastion", cmd)
             self.assertIn("-o BatchMode=yes", cmd)
 
+    def test_ssh_command_uses_windows_safe_quotes_for_remote_bash(self):
+        conn = runner.SSHConnector({
+            "backend_connect": "ssh-linux-scp",
+            "host": "192.168.88.13",
+            "user": "root",
+            "port": 2222,
+            "ssh_key_path": r"D:\git repositories\backup-tool\id_rsa",
+        })
+        remote = "bash -lc 'tar --absolute-names -czpf /var/tmp/a.tar.gz /root'"
+        with mock.patch("runner.os.name", "nt"):
+            with mock.patch("runner._run_cmd_impl") as run:
+                conn.run_cmd(remote)
+        cmd = run.call_args[0][0]
+        self.assertIn(r'-i "D:\git repositories\backup-tool\id_rsa"', cmd)
+        self.assertIn('root@192.168.88.13 "bash -lc', cmd)
+        self.assertNotIn("root@192.168.88.13 'bash -lc", cmd)
+
+    def test_sftp_batch_logs_pid(self):
+        conn = runner.SSHSFTPConnector({
+            "backend_connect": "ssh-linux-sftp",
+            "host": "h",
+            "user": "u",
+            "port": 22,
+            "ssh_key_path": "/k",
+        })
+        proc_mock = mock.MagicMock()
+        proc_mock.communicate.return_value = ("", "")
+        proc_mock.returncode = 0
+        proc_mock.pid = 54321
+        with self.assertLogs("agent.runner", level="INFO") as cm:
+            with mock.patch("subprocess.Popen", return_value=proc_mock):
+                conn._run_sftp_batch("put /a /b")
+        self.assertIn("PID: 54321", "\n".join(cm.output))
+
     def test_execute_script_uses_script_name_without_double_extension(self):
         conn = CommandRecorder({"backend_connect": "local-linux-cp"})
         conn.copy_to_target = lambda src, dst: conn.commands.append(f"COPY {dst}")
