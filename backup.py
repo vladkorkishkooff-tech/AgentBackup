@@ -94,6 +94,17 @@ def apply_table_scroll_choice(choice, table_state):
         return table_state.get("offset", 0) + table_state.get("step", 40)
     return None
 
+def print_scrollable_table(headers, rows, table_offset):
+    table_state = print_table(headers, rows, table_offset)
+    return table_state, table_state["offset"]
+
+def handle_table_scroll_choice(choice, table_state):
+    if choice == "<":
+        return apply_table_scroll_choice(choice, table_state) if table_state.get("can_left") else table_state.get("offset", 0)
+    if choice == ">":
+        return apply_table_scroll_choice(choice, table_state) if table_state.get("can_right") else table_state.get("offset", 0)
+    return None
+
 def read_menu_choice(prompt="> "):
     if not sys.stdin.isatty():
         return input(prompt).strip()
@@ -204,22 +215,28 @@ def main_menu():
 
 # --- Раздел: Ключи SSH ---
 def keys_menu():
+    table_offset = 0
     while True:
         clear_screen()
         print(LABELS["keys"]["title"])
         keys = services.list_ssh_keys()
         headers = LABELS["keys"]["headers"]
         rows = [[k["id"], k["name"], k["description"], k["path"]] for k in keys]
-        print_table(headers, rows)
+        table_state, table_offset = print_scrollable_table(headers, rows, table_offset)
         
         print(MESSAGES["options"])
+        print_table_scroll_actions(table_state)
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         print(LABELS["keys"]["add"])
         print(LABELS["keys"]["delete"])
         
         choice = read_menu_choice()
-        if choice == "1":
+        next_offset = handle_table_scroll_choice(choice, table_state)
+        if next_offset is not None:
+            table_offset = next_offset
+            continue
+        elif choice == "1":
             continue
         elif choice == "2":
             break
@@ -265,22 +282,28 @@ def keys_menu():
 
 # --- Раздел: Скрипты ---
 def scripts_menu():
+    table_offset = 0
     while True:
         clear_screen()
         print(LABELS["scripts"]["title"])
         scripts = services.list_scripts()
         headers = LABELS["scripts"]["headers"]
         rows = [[s["id"], s["name"], s["description"], s["path"]] for s in scripts]
-        print_table(headers, rows)
+        table_state, table_offset = print_scrollable_table(headers, rows, table_offset)
         
         print(MESSAGES["options"])
+        print_table_scroll_actions(table_state)
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         print(LABELS["scripts"]["add"])
         print(LABELS["scripts"]["delete"])
         
         choice = read_menu_choice()
-        if choice == "1":
+        next_offset = handle_table_scroll_choice(choice, table_state)
+        if next_offset is not None:
+            table_offset = next_offset
+            continue
+        elif choice == "1":
             continue
         elif choice == "2":
             break
@@ -341,8 +364,7 @@ def hosts_menu():
             rows.append([t["id"], t["name"], t["description"], t["host"], t["user"], t["port"], key_name, 
                          MESSAGES["yes"] if t["active"] else MESSAGES["no"], t["backend_copy"], t["backend_connect"], 
                          t["ssh_opts"], t["rsync_opts"], t["sftp_opts"], t["scp_opts"], t["cp_opts"], t["robocopy_opts"], t["config_count"]])
-        table_state = print_table(headers, rows, table_offset)
-        table_offset = table_state["offset"]
+        table_state, table_offset = print_scrollable_table(headers, rows, table_offset)
         
         print(MESSAGES["options"])
         print_table_scroll_actions(table_state)
@@ -353,7 +375,7 @@ def hosts_menu():
         print(LABELS["hosts"]["delete"])
         
         choice = read_menu_choice()
-        next_offset = apply_table_scroll_choice(choice, table_state)
+        next_offset = handle_table_scroll_choice(choice, table_state)
         if next_offset is not None:
             table_offset = next_offset
             continue
@@ -610,8 +632,7 @@ def tasks_menu():
                 MESSAGES["yes"] if t["encrypt"] else MESSAGES["no"], t["gpg_key"], t["backup_dir"],
                 MESSAGES["yes"] if t["split"] else MESSAGES["no"], t["split_size_mb10"] or ""
             ])
-        table_state = print_table(headers, rows, table_offset)
-        table_offset = table_state["offset"]
+        table_state, table_offset = print_scrollable_table(headers, rows, table_offset)
         
         print(MESSAGES["options"])
         print_table_scroll_actions(table_state)
@@ -622,7 +643,7 @@ def tasks_menu():
         print(LABELS["tasks"]["delete"])
         
         choice = read_menu_choice()
-        next_offset = apply_table_scroll_choice(choice, table_state)
+        next_offset = handle_table_scroll_choice(choice, table_state)
         if next_offset is not None:
             table_offset = next_offset
             continue
@@ -827,6 +848,7 @@ def edit_task():
 # --- Раздел: Текущие задачи ---
 def jobs_menu():
     show_all = False
+    table_offset = 0
     while True:
         clear_screen()
         print(LABELS["jobs"]["title"])
@@ -837,17 +859,22 @@ def jobs_menu():
             start_l = services.parse_db_time(j["start_at"]).strftime("%Y-%m-%d %H:%M:%S") if j["start_at"] else ""
             end_l = services.parse_db_time(j["end_at"]).strftime("%Y-%m-%d %H:%M:%S") if j["end_at"] else ""
             rows.append([j["id"], j["task_name"], start_l, j["status"], end_l])
-        print_table(headers, rows)
+        table_state, table_offset = print_scrollable_table(headers, rows, table_offset)
         
         print(MESSAGES["options"])
+        print_table_scroll_actions(table_state)
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         print(LABELS["jobs"]["hide_old"] if show_all else LABELS["jobs"]["show_all"])
         print(LABELS["jobs"]["add"])
         print(LABELS["jobs"]["delete"])
         
-        choice = input("> ").strip()
-        if choice == "1":
+        choice = read_menu_choice()
+        next_offset = handle_table_scroll_choice(choice, table_state)
+        if next_offset is not None:
+            table_offset = next_offset
+            continue
+        elif choice == "1":
             continue
         elif choice == "2":
             break
@@ -883,6 +910,7 @@ def jobs_menu():
 
 # --- Раздел: Список копий ---
 def copies_menu():
+    table_offset = 0
     while True:
         clear_screen()
         print(LABELS["copies"]["title"])
@@ -899,15 +927,22 @@ def copies_menu():
         
         if not rows:
             print(LABELS["copies"]["not_found"])
+            table_state = {"offset": 0, "step": 40, "can_left": False, "can_right": False}
+            table_offset = 0
         else:
-            print_table(headers, rows)
+            table_state, table_offset = print_scrollable_table(headers, rows, table_offset)
             
         print(MESSAGES["options"])
+        print_table_scroll_actions(table_state)
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         
-        choice = input("> ").strip()
-        if choice == "1":
+        choice = read_menu_choice()
+        next_offset = handle_table_scroll_choice(choice, table_state)
+        if next_offset is not None:
+            table_offset = next_offset
+            continue
+        elif choice == "1":
             continue
         elif choice == "2":
             break
