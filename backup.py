@@ -1,5 +1,6 @@
 import sys
 import os
+import shutil
 import db
 import services
 import validators
@@ -34,24 +35,64 @@ def parse_bool_input(value, default=None):
         return 0
     return None
 
-def print_table(headers, rows):
-    if not rows:
-        print(MESSAGES["no_data"])
-        return
-    
+def parse_positive_int_input(value, default=None):
+    normalized = str(value).strip()
+    if not normalized and default is not None:
+        return default
+    return int(normalized) if normalized.isdigit() else normalized
+
+def build_table_lines(headers, rows):
     col_widths = [len(str(h)) for h in headers]
     for row in rows:
         for i, val in enumerate(row):
             col_widths[i] = max(col_widths[i], len(str(val) if val is not None else ""))
-            
+
     format_row = " | ".join(["{:<" + str(w) + "}" for w in col_widths])
-    print("-" * (sum(col_widths) + 3 * len(headers)))
-    print(format_row.format(*headers))
-    print("-" * (sum(col_widths) + 3 * len(headers)))
+    separator = "-" * (sum(col_widths) + 3 * len(headers))
+    lines = [separator, format_row.format(*headers), separator]
     for row in rows:
         formatted_row = [str(val) if val is not None else "" for val in row]
-        print(format_row.format(*formatted_row))
-    print("-" * (sum(col_widths) + 3 * len(headers)))
+        lines.append(format_row.format(*formatted_row))
+    lines.append(separator)
+    return lines
+
+def table_window(lines, scroll_offset=0, viewport_width=None):
+    viewport_width = viewport_width or shutil.get_terminal_size((120, 20)).columns
+    viewport_width = max(40, viewport_width)
+    total_width = max((len(line) for line in lines), default=0)
+    max_offset = max(0, total_width - viewport_width)
+    offset = min(max(0, int(scroll_offset or 0)), max_offset)
+    return [line[offset:offset + viewport_width] for line in lines], offset, total_width, viewport_width
+
+def print_table(headers, rows, scroll_offset=0):
+    if not rows:
+        print(MESSAGES["no_data"])
+        return {"offset": 0, "step": 40, "can_left": False, "can_right": False}
+
+    lines = build_table_lines(headers, rows)
+    visible_lines, offset, total_width, viewport_width = table_window(lines, scroll_offset)
+    for line in visible_lines:
+        print(line)
+
+    step = max(20, viewport_width // 2)
+    can_left = offset > 0
+    can_right = offset + viewport_width < total_width
+    if can_left or can_right:
+        print(MESSAGES["table_scroll_hint"].format(offset, max(0, total_width - viewport_width)))
+    return {"offset": offset, "step": step, "can_left": can_left, "can_right": can_right}
+
+def print_table_scroll_actions(table_state):
+    if table_state.get("can_left"):
+        print("<. Прокрутить таблицу влево")
+    if table_state.get("can_right"):
+        print(">. Прокрутить таблицу вправо")
+
+def apply_table_scroll_choice(choice, table_state):
+    if choice == "<":
+        return max(0, table_state.get("offset", 0) - table_state.get("step", 40))
+    if choice == ">":
+        return table_state.get("offset", 0) + table_state.get("step", 40)
+    return None
 
 def main_menu():
     while True:
@@ -212,6 +253,7 @@ def scripts_menu():
 
 # --- Раздел: Хосты ---
 def hosts_menu():
+    table_offset = 0
     while True:
         clear_screen()
         print(LABELS["hosts"]["title"])
@@ -227,9 +269,11 @@ def hosts_menu():
             rows.append([t["id"], t["name"], t["description"], t["host"], t["user"], t["port"], key_name, 
                          MESSAGES["yes"] if t["active"] else MESSAGES["no"], t["backend_copy"], t["backend_connect"], 
                          t["ssh_opts"], t["rsync_opts"], t["sftp_opts"], t["scp_opts"], t["cp_opts"], t["robocopy_opts"], t["config_count"]])
-        print_table(headers, rows)
+        table_state = print_table(headers, rows, table_offset)
+        table_offset = table_state["offset"]
         
         print(MESSAGES["options"])
+        print_table_scroll_actions(table_state)
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         print(LABELS["hosts"]["add"])
@@ -237,7 +281,11 @@ def hosts_menu():
         print(LABELS["hosts"]["delete"])
         
         choice = input("> ").strip()
-        if choice == "1":
+        next_offset = apply_table_scroll_choice(choice, table_state)
+        if next_offset is not None:
+            table_offset = next_offset
+            continue
+        elif choice == "1":
             continue
         elif choice == "2":
             break
@@ -462,6 +510,7 @@ def edit_host():
 
 # --- Раздел: Конфигурации задач ---
 def tasks_menu():
+    table_offset = 0
     while True:
         clear_screen()
         print(LABELS["tasks"]["title"])
@@ -489,9 +538,11 @@ def tasks_menu():
                 MESSAGES["yes"] if t["encrypt"] else MESSAGES["no"], t["gpg_key"], t["backup_dir"],
                 MESSAGES["yes"] if t["split"] else MESSAGES["no"], t["split_size_mb10"] or ""
             ])
-        print_table(headers, rows)
+        table_state = print_table(headers, rows, table_offset)
+        table_offset = table_state["offset"]
         
         print(MESSAGES["options"])
+        print_table_scroll_actions(table_state)
         print(MESSAGES["action_refresh"])
         print(MESSAGES["action_back"])
         print(LABELS["tasks"]["add"])
@@ -499,7 +550,11 @@ def tasks_menu():
         print(LABELS["tasks"]["delete"])
         
         choice = input("> ").strip()
-        if choice == "1":
+        next_offset = apply_table_scroll_choice(choice, table_state)
+        if next_offset is not None:
+            table_offset = next_offset
+            continue
+        elif choice == "1":
             continue
         elif choice == "2":
             break
@@ -561,7 +616,7 @@ def add_task():
     data["incremental"] = parse_bool_input(inc_str, default=0)
     if data["incremental"]:
         inc_count_str = input(f"{LABELS['tasks']['fields']['inc_count']} [5]: ").strip()
-        data["inc_count"] = int(inc_count_str) if inc_count_str.isdigit() else inc_count_str
+        data["inc_count"] = parse_positive_int_input(inc_count_str, default=5)
     else:
         data["inc_count"] = None
         
@@ -578,7 +633,7 @@ def add_task():
     data["split"] = parse_bool_input(split_str, default=0)
     if data["split"]:
         split_size_str = input(f"{LABELS['tasks']['fields']['split_size_mb10']} [1000]: ").strip()
-        data["split_size_mb10"] = int(split_size_str) if split_size_str.isdigit() else split_size_str
+        data["split_size_mb10"] = parse_positive_int_input(split_size_str, default=1000)
     else:
         data["split_size_mb10"] = None
         

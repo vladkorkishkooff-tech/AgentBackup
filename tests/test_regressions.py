@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import db
+import backup
 import messages
 import runner
 import services
@@ -67,6 +68,61 @@ class TestRegressions(unittest.TestCase):
 
     def test_msg_next_wake_exists(self):
         self.assertTrue(hasattr(messages, "MSG_NEXT_WAKE"))
+
+    def test_positive_int_input_uses_default_on_blank(self):
+        self.assertEqual(backup.parse_positive_int_input("", default=5), 5)
+        self.assertEqual(backup.parse_positive_int_input("   ", default=1000), 1000)
+        self.assertEqual(backup.parse_positive_int_input("7", default=5), 7)
+        self.assertEqual(backup.parse_positive_int_input("bad", default=5), "bad")
+
+    def test_table_window_slices_wide_rows(self):
+        lines = backup.build_table_lines(["id", "wide"], [[1, "abcdefghijklmnopqrstuvwxyz" * 3]])
+
+        visible, offset, total_width, viewport_width = backup.table_window(lines, scroll_offset=10, viewport_width=20)
+
+        self.assertEqual(offset, 10)
+        self.assertEqual(viewport_width, 40)
+        self.assertGreater(total_width, 40)
+        self.assertTrue(all(len(line) <= 40 for line in visible))
+
+    def test_table_scroll_choice_changes_offset(self):
+        state = {"offset": 40, "step": 20, "can_left": True, "can_right": True}
+
+        self.assertEqual(backup.apply_table_scroll_choice("<", state), 20)
+        self.assertEqual(backup.apply_table_scroll_choice(">", state), 60)
+        self.assertIsNone(backup.apply_table_scroll_choice("1", state))
+
+    def test_add_task_blank_increment_and_split_defaults_are_saved(self):
+        target_id = services.create_target({
+            "name": "local",
+            "active": 1,
+            "backend_copy": "tar",
+            "backend_connect": "local-linux-cp",
+        })
+        inputs = iter([
+            "task-defaults",
+            "",
+            str(target_id),
+            "",
+            "",
+            "/tmp/source",
+            "",
+            "y",
+            "",
+            "n",
+            "",
+            "y",
+            "",
+            "y",
+        ])
+
+        with mock.patch("builtins.input", side_effect=lambda _prompt="": next(inputs)), \
+             mock.patch.object(backup, "wait_enter", return_value=None):
+            backup.add_task()
+
+        task = services.get_task(1)
+        self.assertEqual(task["inc_count"], 5)
+        self.assertEqual(task["split_size_mb10"], 1000)
 
     def test_validate_task_robocopy_limit(self):
         db.execute("INSERT INTO target (name, active, backend_copy, backend_connect) VALUES (?, ?, ?, ?)", ("win", 1, "robocopy-tar", "local-windows"))
