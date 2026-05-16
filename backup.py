@@ -83,9 +83,9 @@ def print_table(headers, rows, scroll_offset=0):
 
 def print_table_scroll_actions(table_state):
     if table_state.get("can_left"):
-        print("<. Прокрутить таблицу влево")
+        print("←  Прокрутить таблицу влево")
     if table_state.get("can_right"):
-        print(">. Прокрутить таблицу вправо")
+        print("→  Прокрутить таблицу вправо")
 
 def apply_table_scroll_choice(choice, table_state):
     if choice == "<":
@@ -93,6 +93,78 @@ def apply_table_scroll_choice(choice, table_state):
     if choice == ">":
         return table_state.get("offset", 0) + table_state.get("step", 40)
     return None
+
+def read_menu_choice(prompt="> "):
+    if not sys.stdin.isatty():
+        return input(prompt).strip()
+    if os.name == "nt":
+        return read_menu_choice_windows(prompt).strip()
+    return read_menu_choice_posix(prompt).strip()
+
+def read_menu_choice_windows(prompt):
+    import msvcrt
+
+    print(prompt, end="", flush=True)
+    buffer = []
+    while True:
+        ch = msvcrt.getwch()
+        if ch in ("\r", "\n"):
+            print()
+            return "".join(buffer)
+        if ch in ("\x00", "\xe0"):
+            key = msvcrt.getwch()
+            if key == "K":
+                print()
+                return "<"
+            if key == "M":
+                print()
+                return ">"
+            continue
+        if ch in ("\b", "\x7f"):
+            if buffer:
+                buffer.pop()
+                print("\b \b", end="", flush=True)
+            continue
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        buffer.append(ch)
+        print(ch, end="", flush=True)
+
+def read_menu_choice_posix(prompt):
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    print(prompt, end="", flush=True)
+    buffer = []
+    try:
+        tty.setraw(fd)
+        while True:
+            ch = sys.stdin.read(1)
+            if ch in ("\r", "\n"):
+                print()
+                return "".join(buffer)
+            if ch == "\x1b":
+                seq = sys.stdin.read(2)
+                if seq == "[D":
+                    print()
+                    return "<"
+                if seq == "[C":
+                    print()
+                    return ">"
+                continue
+            if ch in ("\b", "\x7f"):
+                if buffer:
+                    buffer.pop()
+                    print("\b \b", end="", flush=True)
+                continue
+            if ch == "\x03":
+                raise KeyboardInterrupt
+            buffer.append(ch)
+            print(ch, end="", flush=True)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 def main_menu():
     while True:
@@ -108,7 +180,7 @@ def main_menu():
         print(MESSAGES["menu_help"])
         print(MESSAGES["menu_exit"])
         
-        choice = input("> ").strip()
+        choice = read_menu_choice()
         
         if choice == "1":
             hosts_menu()
@@ -146,7 +218,7 @@ def keys_menu():
         print(LABELS["keys"]["add"])
         print(LABELS["keys"]["delete"])
         
-        choice = input("> ").strip()
+        choice = read_menu_choice()
         if choice == "1":
             continue
         elif choice == "2":
@@ -207,7 +279,7 @@ def scripts_menu():
         print(LABELS["scripts"]["add"])
         print(LABELS["scripts"]["delete"])
         
-        choice = input("> ").strip()
+        choice = read_menu_choice()
         if choice == "1":
             continue
         elif choice == "2":
@@ -280,7 +352,7 @@ def hosts_menu():
         print(LABELS["hosts"]["edit"])
         print(LABELS["hosts"]["delete"])
         
-        choice = input("> ").strip()
+        choice = read_menu_choice()
         next_offset = apply_table_scroll_choice(choice, table_state)
         if next_offset is not None:
             table_offset = next_offset
@@ -549,7 +621,7 @@ def tasks_menu():
         print(LABELS["tasks"]["edit"])
         print(LABELS["tasks"]["delete"])
         
-        choice = input("> ").strip()
+        choice = read_menu_choice()
         next_offset = apply_table_scroll_choice(choice, table_state)
         if next_offset is not None:
             table_offset = next_offset
