@@ -10,10 +10,10 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - /data/backup-util/db:/app/db # монтирование папки с базой данных в контейнер
-      - /data/ssh-keys:/ssh:ro # можно примонтировать папку с ssh-ключами
-      - /data/scripts:/ssh-scripts # можно примонтировать папку со скриптами
-      - /data/keys/gpg-key.asc:/data/gpg/gpg.asc # можно примонтировать gpg ключ
+      - /data/backup-util/db:/app/db # SQLite database directory.
+      - /data/ssh-keys:/ssh:ro # Optional SSH key directory.
+      - /data/scripts:/ssh-scripts # Optional pre/post script directory.
+      - /data/keys/gpg-key.asc:/data/gpg/gpg.asc # Optional GPG public key.
       - /data/logs:/app/logs
       - /data/backups:/app/backup
 
@@ -28,10 +28,10 @@ services:
     restart: unless-stopped
     stop_grace_period: 10m
     volumes:
-      - /data/forgejo/data:/data/dir1 # можно примонтировать папки для локального копирования
-      - /data/backup-util/db:/app/db # монтирование папки с базой данных в контейнер
-      - /data/ssh-keys:/ssh:ro # можно примонтировать папку с ssh-ключами
-      - /data/scripts:/ssh-scripts # можно примонтировать папку со скриптами
-      - /data/keys/gpg-key.asc:/data/gpg/gpg.asc # можно примонтировать gpg ключ
+      - /data/forgejo/data:/data/dir1 # Example local source path.
+      - /data/backup-util/db:/app/db # SQLite database directory.
+      - /data/ssh-keys:/ssh:ro # Optional SSH key directory.
+      - /data/scripts:/ssh-scripts # Optional pre/post script directory.
+      - /data/keys/gpg-key.asc:/data/gpg/gpg.asc # Optional GPG public key.
       - /data/logs:/app/logs
       - /data/backups:/app/backup
